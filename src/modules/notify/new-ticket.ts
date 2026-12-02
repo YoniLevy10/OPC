@@ -27,19 +27,25 @@ export async function notifyAriNewTicket(input: {
     input.priority === 'critical' || input.priority === 'high'
       ? 'דחוף'
       : null
+  const ticketPath = `/ops/tickets/${input.ticketId}`
+  const ticketUrl = `https://opc-jerusalem.vercel.app${ticketPath}`
   const lines = [
     `תקלה חדשה · ${display}`,
     place,
     urgency,
     summary || null,
+    ticketUrl,
   ].filter(Boolean)
 
   try {
     await notifyAri(lines.join('\n'), {
       ticketId: input.ticketId,
       kind: 'ticket_created',
+      displayNumber: display,
+      storeLabel: place,
+      summary: summary || 'פרטים בדסק',
       title: `תקלה חדשה · ${display}`,
-      url: `/ops/tickets/${input.ticketId}`,
+      url: ticketPath,
       tag: `ticket-${input.ticketId}`,
     })
   } catch (err) {

@@ -14,10 +14,20 @@ import {
   ariSystemPrompt,
   bookProsFrom,
   buildAriTools,
+  executeAriPendingAction,
   stepCountIs,
   waitingSpendsFrom,
 } from '@/modules/ops/agent-tools'
 import type { AriLink } from '@/modules/ops/agent-actions'
+import {
+  clearAriPendingAction,
+  isAriCancelPendingReply,
+  isAriConfirmReply,
+  peekAriPendingAction,
+  recentAriWaFocus,
+  rememberAriWaFocus,
+  takeAriPendingAction,
+} from '@/modules/ops/agent-wa-memory'
 import type { Actor } from '@/lib/auth/types'
 import { scopeTicketsForActor } from '@/lib/auth/ticket-scope'
 import { listProfessionals } from '@/modules/professionals/service'
@@ -59,6 +69,7 @@ export type PriceBand = {
 }
 
 export type DuePaper = {
+  documentId?: string
   storeName: string
   label: string
   overdue: boolean
@@ -136,6 +147,7 @@ export function duePapersFrom(docs: StoreDocument[], now = new Date()): DuePaper
     const soon = !late && dueMs - now.getTime() <= PAPER_SOON_MS
     if (!late && !soon) continue
     rows.push({
+      documentId: doc.id,
       storeName: doc.storeName,
       label: documentTypeLabel(doc.docType),
       overdue: late,
@@ -393,12 +405,32 @@ export async function replyToAri(input: {
   actor: Actor | null
   locale?: Locale
   source?: 'web_fallback' | 'whatsapp'
+  /** WhatsApp waId — enables confirm stash + ticket/store focus memory. */
+  memoryKey?: string | null
   /** Transcribed voice note — answer with a short list the phone can read. */
   voice?: boolean
 }): Promise<{ reply: string; links: { href: string; label: string }[] }> {
   const locale = input.locale ?? 'he'
+  const memoryKey = input.memoryKey?.trim() || null
   const snapshot = await loadOpsSnapshot(input.actor, locale)
   const spoken = snapshotSpeakable(snapshot)
+
+  if (memoryKey && isAriCancelPendingReply(input.message)) {
+    if (peekAriPendingAction(memoryKey)) {
+      clearAriPendingAction(memoryKey)
+      return { reply: phrase(locale, 'ביטלתי. לא ביצעתי שינוי.'), links: [] }
+    }
+  }
+  if (memoryKey && isAriConfirmReply(input.message) && peekAriPendingAction(memoryKey)) {
+    const pending = takeAriPendingAction(memoryKey)
+    if (pending) {
+      const done = await executeAriPendingAction(pending, locale)
+      return input.voice
+        ? { reply: `${done.reply}\n${spoken}`, links: done.links }
+        : done
+    }
+  }
+
   if (
     (locale === 'he' && /^(מה פתוח|מה יש פתוח|סיכום תקלות)\s*\??$/.test(input.message.trim())) ||
     (locale === 'fr' && /^(quoi de ouvert|pannes ouvertes|résumé)\s*\??$/i.test(input.message.trim())) ||
@@ -407,19 +439,24 @@ export async function replyToAri(input: {
     return { reply: spoken, links: [] }
   }
   {
+    const focus = memoryKey ? recentAriWaFocus(memoryKey) : null
+    const openHints = snapshot.open.map((fault) => ({
+      id: fault.id,
+      storeName: fault.storeName,
+      summary: fault.summary,
+      displayNumber: fault.displayNumber ?? null,
+    }))
     const acted = await actForAri({
       message: input.message,
       history: input.history,
-      open: snapshot.open.map((fault) => ({
-        id: fault.id,
-        storeName: fault.storeName,
-        summary: fault.summary,
-        displayNumber: fault.displayNumber ?? null,
-      })),
+      open: openHints,
       source: input.source ?? 'web_fallback',
       locale,
     })
     if (acted) {
+      if (memoryKey && focus?.storeName) {
+        rememberAriWaFocus(memoryKey, focus)
+      }
       return input.voice
         ? { reply: `${acted.reply}\n${spoken}`, links: acted.links }
         : acted
@@ -438,6 +475,7 @@ export async function replyToAri(input: {
     input.history ?? [],
     locale,
     input.source ?? 'web_fallback',
+    memoryKey,
   )
   if (modeled) return modeled
   // Voice without a model answer stays a short spoken floor summary.
@@ -464,11 +502,22 @@ async function tryModelReply(
   history: ChatTurn[],
   locale: Locale,
   source: 'web_fallback' | 'whatsapp',
+  memoryKey: string | null = null,
 ): Promise<{ reply: string; links: AriLink[] } | null> {
   if (!hasAiGatewayAuth()) return null
   const resolved = await resolveReplyModel()
   if (!resolved) return null
   const links: AriLink[] = []
+  const focus = memoryKey ? recentAriWaFocus(memoryKey) : null
+  const focusLine = focus
+    ? `הקשר אחרון: ${[
+        focus.displayNumber ? `תקלה ${focus.displayNumber}` : null,
+        focus.ticketId ? `id=${focus.ticketId}` : null,
+        focus.storeName ? `סניף ${focus.storeName}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')}`
+    : ''
   const tools = buildAriTools({
     locale,
     open: snapshot.open.map((fault) => ({
@@ -478,11 +527,13 @@ async function tryModelReply(
       displayNumber: fault.displayNumber ?? null,
     })),
     papers: snapshot.papers ?? [],
+    gear: snapshot.gear ?? [],
     waitingSpends: snapshot.waitingSpends ?? [],
     bookPros: snapshot.bookPros ?? [],
     cards: snapshot.cards,
     bands: snapshot.bands ?? [],
     source,
+    memoryKey,
     collectLink: (link) => links.push(link),
   })
   const prior = history
@@ -495,7 +546,7 @@ async function tryModelReply(
       system: ariSystemPrompt(locale),
       tools,
       stopWhen: stepCountIs(5),
-      prompt: `${briefForAri(snapshot)}\n${prior ? `Chat:\n${prior}\n` : ''}Ari: ${question}`,
+      prompt: `${briefForAri(snapshot)}\n${focusLine ? `${focusLine}\n` : ''}${prior ? `Chat:\n${prior}\n` : ''}Ari: ${question}`,
       temperature: 0.3,
       abortSignal: AbortSignal.timeout(30_000),
     })
@@ -760,6 +811,18 @@ function storeMentioned(text: string, name: string): boolean {
 export function briefForAri(snapshot: OpsSnapshot): string {
   const stores = storePictures(snapshot)
   const top = stores[0]
+  const openCount = snapshot.open.length
+  const urgentCount = snapshot.open.filter((fault) => fault.urgent).length
+  const waitingCount = (snapshot.waitingSpends ?? []).length
+  const overduePapers = (snapshot.papers ?? []).filter((row) => row.overdue).length
+  const head = [
+    `מצב חי: ${openCount} פתוחות`,
+    urgentCount ? `${urgentCount} דחופות` : null,
+    waitingCount ? `${waitingCount} ממתינות לאישור` : null,
+    overduePapers ? `${overduePapers} מסמכים באיחור` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const lines = stores.slice(0, 8).map((store) => {
     const faults = store.faults
       .slice(0, 4)
@@ -825,6 +888,7 @@ export function briefForAri(snapshot: OpsSnapshot): string {
         : 'צעד הבא: אין תקלה דחופה — אפשר לבדוק מסמכים או ציוד שחוזר.'
   return [
     'עובדות (רק אלה אמיתיות — אל תמציא):',
+    head,
     moneyAri(snapshot) || 'אין סכום שמחכה.',
     waitingBlock,
     ...lines,

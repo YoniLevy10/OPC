@@ -54,6 +54,25 @@ export const META_WA_TEMPLATES = {
     ].join('\n'),
     quickReplies: ['אשר קבלה'] as const,
   },
+  /**
+   * Desk alert when a ticket opens and free-text WA is outside the 24h window.
+   * Body: display #, store, summary. URL button → tickets queue (static;
+   * Meta rejected variable-ratio / button-example on dynamic path — ticket id stays in body).
+   */
+  newTicket: {
+    metaName: 'maintainos_new_ticket',
+    language: 'he',
+    category: 'UTILITY' as const,
+    body: [
+      'נפתחה תקלה חדשה במערכת MaintainOS.',
+      'מספר תקלה: {{1}}',
+      'סניף: {{2}}',
+      'תיאור קצר: {{3}}',
+      'לחצו על הכפתור כדי לפתוח את רשימת התקלות בדסק ולטפל בכרטיס.',
+    ].join('\n'),
+    urlButtonBase: 'https://opc-jerusalem.vercel.app/ops/tickets',
+    urlButtonText: 'פתח תקלה',
+  },
 } as const
 
 const [FOLLOWUP_WANT_UPDATE, FOLLOWUP_ALL_OK] =
@@ -152,4 +171,29 @@ export function deskAlertParameter(message: string): string {
     .trim()
     .slice(0, 200)
   return flat || 'פריט שמחכה להחלטה'
+}
+
+/** New-ticket template name (env WHATSAPP_NEW_TICKET_TEMPLATE overrides). */
+export function defaultNewTicketTemplateName(): string {
+  return (
+    process.env.WHATSAPP_NEW_TICKET_TEMPLATE?.trim() ||
+    META_WA_TEMPLATES.newTicket.metaName
+  )
+}
+
+export function defaultNewTicketTemplateLang(): string {
+  return (
+    process.env.WHATSAPP_NEW_TICKET_TEMPLATE_LANG?.trim() ||
+    META_WA_TEMPLATES.newTicket.language
+  )
+}
+
+/** Flatten a body variable for Meta template params. */
+export function newTicketBodyParam(value: string, fallback: string): string {
+  const flat = value
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+    .slice(0, 200)
+  return flat || fallback
 }

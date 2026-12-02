@@ -4,10 +4,12 @@ import {
   FOLLOWUP_ALL_OK_ACK,
   FOLLOWUP_WANT_UPDATE_ACK,
   defaultDeskAlertTemplateName,
+  defaultNewTicketTemplateName,
   defaultProShareTemplateName,
   defaultSessionTemplateName,
   defaultSessionTemplateLang,
   deskAlertParameter,
+  newTicketBodyParam,
   isFollowupAllOkReply,
   isFollowupWantUpdateReply,
   isProShareApproveReply,
@@ -71,5 +73,25 @@ describe('META_WA_TEMPLATES', () => {
       'בקשת הוצאה סניף 6018',
     )
     expect(deskAlertParameter('   ')).toBe('פריט שמחכה להחלטה')
+  })
+
+  it('defines maintainos_new_ticket with URL button base', () => {
+    expect(META_WA_TEMPLATES.newTicket.metaName).toBe('maintainos_new_ticket')
+    expect(META_WA_TEMPLATES.newTicket.language).toBe('he')
+    expect(META_WA_TEMPLATES.newTicket.category).toBe('UTILITY')
+    expect(META_WA_TEMPLATES.newTicket.body).toContain('{{1}}')
+    expect(META_WA_TEMPLATES.newTicket.body).toContain('{{2}}')
+    expect(META_WA_TEMPLATES.newTicket.body).toContain('{{3}}')
+    expect(META_WA_TEMPLATES.newTicket.urlButtonBase).toMatch(/\/ops\/tickets$/)
+    expect(META_WA_TEMPLATES.newTicket.urlButtonText.length).toBeLessThanOrEqual(
+      25,
+    )
+    const prev = process.env.WHATSAPP_NEW_TICKET_TEMPLATE
+    delete process.env.WHATSAPP_NEW_TICKET_TEMPLATE
+    expect(defaultNewTicketTemplateName()).toBe('maintainos_new_ticket')
+    if (prev === undefined) delete process.env.WHATSAPP_NEW_TICKET_TEMPLATE
+    else process.env.WHATSAPP_NEW_TICKET_TEMPLATE = prev
+    expect(newTicketBodyParam('סניף\n6018', 'סניף')).toBe('סניף 6018')
+    expect(newTicketBodyParam('  ', 'סניף')).toBe('סניף')
   })
 })

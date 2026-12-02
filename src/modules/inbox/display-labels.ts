@@ -17,6 +17,8 @@ const TEMPLATE_LABEL_HE: Record<string, string> = {
   maintainos_followup: 'הודעת מעקב',
   maintainos_followup_v2: 'הודעת מעקב',
   maintainos_desk_alert: 'התראת דסק',
+  maintainos_new_ticket: 'תקלה חדשה',
+  maintainos_pro_share: 'שיתוף למקצוען',
   maintainos_ticket_update: 'עדכון תקלה',
 }
 

@@ -10,8 +10,11 @@ import {
 } from '@/modules/whatsapp/send'
 import {
   defaultDeskAlertTemplateName,
+  defaultNewTicketTemplateLang,
+  defaultNewTicketTemplateName,
   deskAlertParameter,
   META_WA_TEMPLATES,
+  newTicketBodyParam,
 } from '@/modules/whatsapp/templates'
 import { notifyOpsDeskPush } from '@/modules/push/send'
 
@@ -20,6 +23,10 @@ function failedSend(err: unknown): SendWhatsAppResult {
     error: err instanceof Error ? err.message : String(err),
   })
   return { ok: false, dryRun: false, waMessageId: null }
+}
+
+function isTicketCreatedMeta(meta?: Record<string, unknown>): boolean {
+  return meta?.kind === 'ticket_created'
 }
 
 export async function notifyPhone(
@@ -50,23 +57,57 @@ export async function notifyPhone(
     )
 
   if (outsideWindow) {
-    const template = await sendWhatsAppTemplate({
-      toWaId: to,
-      templateName: defaultDeskAlertTemplateName(),
-      languageCode:
-        process.env.WHATSAPP_DESK_TEMPLATE_LANG?.trim() ||
-        META_WA_TEMPLATES.deskAlert.language,
-      bodyParameters: [deskAlertParameter(text)],
-      purpose: 'status_update',
-      skipFailureQueue: true,
-      forceDryRun: dry,
-    }).catch(failedSend)
-    logEvent('notify:phone', template.ok ? 'info' : 'warn', 'desk_template', {
-      ...meta,
-      ok: template.ok,
-      dryRun: template.dryRun,
-      error: template.error ?? null,
-    })
+    const ticketId =
+      typeof meta?.ticketId === 'string' ? meta.ticketId.trim() : ''
+    const useNewTicket = isTicketCreatedMeta(meta) && Boolean(ticketId)
+    const template = useNewTicket
+      ? await sendWhatsAppTemplate({
+          toWaId: to,
+          templateName: defaultNewTicketTemplateName(),
+          languageCode: defaultNewTicketTemplateLang(),
+          bodyParameters: [
+            newTicketBodyParam(
+              typeof meta?.displayNumber === 'string'
+                ? meta.displayNumber
+                : '',
+              'תקלה',
+            ),
+            newTicketBodyParam(
+              typeof meta?.storeLabel === 'string' ? meta.storeLabel : '',
+              'סניף',
+            ),
+            newTicketBodyParam(
+              typeof meta?.summary === 'string' ? meta.summary : text,
+              'פרטים בדסק',
+            ),
+          ],
+          purpose: 'status_update',
+          skipFailureQueue: true,
+          forceDryRun: dry,
+          ticketId,
+        }).catch(failedSend)
+      : await sendWhatsAppTemplate({
+          toWaId: to,
+          templateName: defaultDeskAlertTemplateName(),
+          languageCode:
+            process.env.WHATSAPP_DESK_TEMPLATE_LANG?.trim() ||
+            META_WA_TEMPLATES.deskAlert.language,
+          bodyParameters: [deskAlertParameter(text)],
+          purpose: 'status_update',
+          skipFailureQueue: true,
+          forceDryRun: dry,
+        }).catch(failedSend)
+    logEvent(
+      'notify:phone',
+      template.ok ? 'info' : 'warn',
+      useNewTicket ? 'new_ticket_template' : 'desk_template',
+      {
+        ...meta,
+        ok: template.ok,
+        dryRun: template.dryRun,
+        error: template.error ?? null,
+      },
+    )
     if (template.ok) whatsapp = template
   }
 

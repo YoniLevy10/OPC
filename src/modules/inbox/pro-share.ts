@@ -49,27 +49,26 @@ export function parsePendingShare(
   const ticketId = typeof pack.ticketId === 'string' ? pack.ticketId.trim() : ''
   const summary = typeof pack.summary === 'string' ? pack.summary.trim() : ''
   if (!ticketId || !summary) return null
-  const media = Array.isArray(pack.media)
-    ? pack.media
-        .map((item) => {
-          if (!item || typeof item !== 'object') return null
-          const row = item as Record<string, unknown>
-          const kind = row.kind
-          const url = typeof row.url === 'string' ? row.url.trim() : ''
-          if (
-            (kind !== 'image' && kind !== 'video' && kind !== 'document') ||
-            !url
-          ) {
-            return null
-          }
-          return {
+  const media: PendingShareMedia[] = Array.isArray(pack.media)
+    ? pack.media.flatMap((item) => {
+        if (!item || typeof item !== 'object') return []
+        const row = item as Record<string, unknown>
+        const kind = row.kind
+        const url = typeof row.url === 'string' ? row.url.trim() : ''
+        if (
+          (kind !== 'image' && kind !== 'video' && kind !== 'document') ||
+          !url
+        ) {
+          return []
+        }
+        return [
+          {
             kind,
             url,
-            caption:
-              typeof row.caption === 'string' ? row.caption : null,
-          } satisfies PendingShareMedia
-        })
-        .filter((item): item is PendingShareMedia => Boolean(item))
+            caption: typeof row.caption === 'string' ? row.caption : null,
+          } satisfies PendingShareMedia,
+        ]
+      })
     : []
   return {
     ticketId,

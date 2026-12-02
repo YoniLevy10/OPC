@@ -83,12 +83,18 @@ describe('Ari control center', () => {
 
   it('notifies Ari, and the test desk phone only when enabled', () => {
     const prev = process.env.MAINTAINOS_DESK_TEST_PHONE
+    const prevOverride = process.env.MAINTAINOS_DESK_NOTIFY_PHONES
     delete process.env.MAINTAINOS_DESK_TEST_PHONE
+    delete process.env.MAINTAINOS_DESK_NOTIFY_PHONES
     expect(deskNotifyPhones()).toEqual([ARI_PHONE])
     process.env.MAINTAINOS_DESK_TEST_PHONE = '1'
     expect(deskNotifyPhones()).toEqual([ARI_PHONE, TEST_DESK_PHONE])
+    process.env.MAINTAINOS_DESK_NOTIFY_PHONES = TEST_DESK_PHONE
+    expect(deskNotifyPhones()).toEqual([TEST_DESK_PHONE])
     if (prev === undefined) delete process.env.MAINTAINOS_DESK_TEST_PHONE
     else process.env.MAINTAINOS_DESK_TEST_PHONE = prev
+    if (prevOverride === undefined) delete process.env.MAINTAINOS_DESK_NOTIFY_PHONES
+    else process.env.MAINTAINOS_DESK_NOTIFY_PHONES = prevOverride
     expect(deskDecisionPhones()).toEqual([ARI_PHONE, TEST_DESK_PHONE])
   })
 

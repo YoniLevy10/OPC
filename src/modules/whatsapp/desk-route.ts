@@ -369,6 +369,7 @@ export async function routeInboundToDesk(input: {
         actor: null,
         locale,
         source: 'whatsapp',
+        memoryKey: input.waId,
         voice,
       })
       // WhatsApp only delivers text — bake absolute /ops links into the body

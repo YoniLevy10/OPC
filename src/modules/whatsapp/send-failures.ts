@@ -19,6 +19,7 @@ export type WhatsAppFailurePayload = {
   templateName?: string
   languageCode?: string
   bodyParameters?: string[]
+  urlButtonParameters?: string[]
 }
 
 export type WhatsAppSendFailureRow = {

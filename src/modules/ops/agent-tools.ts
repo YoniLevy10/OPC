@@ -3,19 +3,43 @@ import { z } from 'zod'
 import type { Locale } from '@/lib/i18n/locale'
 import { phrase } from '@/lib/i18n/phrases'
 import { persistOpsLedger } from '@/lib/data/ops-db'
-import { addTask, applySpendDecision } from '@/lib/data/ops-ledger'
+import {
+  addTask,
+  applySpendDecision,
+  listDocuments,
+  listTasks,
+  renewStoredDocument,
+  setDocumentExpiry,
+  toggleTask,
+} from '@/lib/data/ops-ledger'
 import { formatIls } from '@/modules/spend/true-cost'
 import type { SpendRequest } from '@/modules/spend/policy'
 import { ISRAEL_STORES, israelStoreId, type IsraelStoreSeed } from '@/modules/stores/israel-stores'
 import { classifyFaultText } from '@/modules/tickets/classify'
-import { normalizeTicketCategory } from '@/modules/tickets/constants'
 import {
+  normalizeTicketCategory,
+  TICKET_CATEGORIES,
+  TICKET_PRIORITIES,
+  TICKET_STATUS_LABELS_HE,
+  type TicketPriority,
+  type TicketStatus,
+} from '@/modules/tickets/constants'
+import {
+  correctClassification,
   createTicket,
   formatDisplayNumber,
+  getById,
   setTicketUrgent,
+  updateStatus,
 } from '@/modules/tickets/service'
 import type { AriLink, OpenFaultHint } from '@/modules/ops/agent-actions'
-import type { DuePaper, PriceBand, WaitingSpendHint, BookProHint } from '@/modules/ops/agent-chat'
+import type {
+  DuePaper,
+  PriceBand,
+  WaitingSpendHint,
+  BookProHint,
+  RepeatGear,
+} from '@/modules/ops/agent-chat'
 import { parsePersonalRating } from '@/modules/notes/personal-rating'
 import {
   matchProfessionalsForFault,
@@ -23,8 +47,16 @@ import {
 } from '@/modules/professionals/match-fault'
 import { repairRangeLine } from '@/modules/recommendations/estimate'
 import type { BundleCard } from '@/modules/whatsapp/agent/bundle'
-import { lockEngagement } from '@/modules/engagements/service'
+import { cancelEngagement, lockEngagement } from '@/modules/engagements/service'
 import type { Professional } from '@/modules/professionals/types'
+import { decideBundleVisit } from '@/modules/recommendations/commit'
+import {
+  clearAriPendingAction,
+  rememberAriWaFocus,
+  setAriPendingAction,
+  takeAriPendingAction,
+  type AriPendingAction,
+} from '@/modules/ops/agent-wa-memory'
 
 type StoreHit =
   | { kind: 'one'; store: IsraelStoreSeed }
@@ -94,7 +126,38 @@ type FaultHit =
   | { kind: 'many'; faults: OpenFaultHint[] }
   | { kind: 'none' }
 
-function faultHits(open: OpenFaultHint[], storeHint?: string | null): FaultHit {
+function faultByTicketHint(
+  open: OpenFaultHint[],
+  ticketHint?: string | null,
+): FaultHit {
+  const q = ticketHint?.trim()
+  if (!q) return { kind: 'none' }
+  const norm = q.replace(/\s+/g, '').toLowerCase()
+  const pool = open.filter((fault) => fault.id)
+  const match = pool.filter((fault) => {
+    const id = fault.id?.toLowerCase() ?? ''
+    const display = (fault.displayNumber ?? '').replace(/\s+/g, '').toLowerCase()
+    return (
+      id === norm ||
+      id.startsWith(norm) ||
+      display === norm ||
+      display.includes(norm) ||
+      norm.includes(display) ||
+      (fault.summary && fault.summary.includes(q))
+    )
+  })
+  if (match.length === 1) return { kind: 'one', fault: match[0]! }
+  if (match.length > 1) return { kind: 'many', faults: match }
+  return { kind: 'none' }
+}
+
+function faultHits(
+  open: OpenFaultHint[],
+  storeHint?: string | null,
+  ticketHint?: string | null,
+): FaultHit {
+  const byTicket = faultByTicketHint(open, ticketHint)
+  if (byTicket.kind !== 'none') return byTicket
   const pool = open.filter((fault) => fault.id)
   if (!storeHint?.trim()) {
     if (pool.length === 1) return { kind: 'one', fault: pool[0]! }
@@ -306,7 +369,17 @@ export function setSpendDecisionText(input: {
   spendId?: string | null
   storeHint?: string | null
   locale: Locale
-}): { ok: boolean; message: string; href: string | null; spendId?: string } {
+  /** Required for approve — otherwise returns a confirm prompt. */
+  confirmed?: boolean
+  /** When set, stash pending approve for WA «כן». */
+  memoryKey?: string | null
+}): {
+  ok: boolean
+  message: string
+  href: string | null
+  spendId?: string
+  needsConfirm?: boolean
+} {
   const { spends, decision, locale } = input
   const p = (key: string, he: string, vars?: Record<string, string | number>) =>
     agentPhrase(locale, key, he, vars)
@@ -356,8 +429,35 @@ export function setSpendDecisionText(input: {
     }
   }
   const target = pool[0]!
+  if (decision === 'approved' && !input.confirmed) {
+    if (input.memoryKey) {
+      setAriPendingAction(input.memoryKey, {
+        kind: 'approve_spend',
+        spendId: target.id,
+        storeName: target.storeName,
+        amount: target.amount,
+        reason: target.reason,
+      })
+    }
+    return {
+      ok: false,
+      needsConfirm: true,
+      href,
+      spendId: target.id,
+      message: p(
+        'agent.spendConfirm',
+        'לאשר {amount} לסניף {store} ({reason})? השב «כן» לאישור.',
+        {
+          amount: formatIls(target.amount),
+          store: target.storeName,
+          reason: target.reason,
+        },
+      ),
+    }
+  }
   try {
     applySpendDecision(target.id, decision, 'ארי')
+    if (input.memoryKey) clearAriPendingAction(input.memoryKey)
     const verdict =
       decision === 'approved'
         ? p('agent.spendApproved', 'אישרתי')
@@ -385,6 +485,120 @@ export function setSpendDecisionText(input: {
       ok: false,
       href,
       message: p('agent.spendFailed', 'לא הצלחתי לעדכן את ההוצאה.'),
+    }
+  }
+}
+
+/** Run a stashed WA confirm action (approve spend / lock / close / bundle). */
+export async function executeAriPendingAction(
+  action: AriPendingAction,
+  locale: Locale = 'he',
+): Promise<{ reply: string; links: AriLink[] }> {
+  const p = (key: string, he: string, vars?: Record<string, string | number>) =>
+    agentPhrase(locale, key, he, vars)
+  if (action.kind === 'approve_spend') {
+    try {
+      applySpendDecision(action.spendId, 'approved', 'ארי')
+      await persistOpsLedger().catch(() => undefined)
+      return {
+        reply: p(
+          'agent.spendDecided',
+          'אישרתי את ההוצאה ב{store}: {reason} ({amount}). אישורים: /ops/approvals',
+          {
+            store: action.storeName,
+            reason: action.reason,
+            amount: formatIls(action.amount),
+          },
+        ),
+        links: [{ href: '/ops/approvals', label: p('agent.approvalsLink', 'לאישורים') }],
+      }
+    } catch {
+      return { reply: p('agent.spendFailed', 'לא הצלחתי לעדכן את ההוצאה.'), links: [] }
+    }
+  }
+  if (action.kind === 'lock_engagement') {
+    try {
+      const locked = await lockEngagement({
+        ticketId: action.ticketId,
+        professionalName: action.name,
+        professionalPhone: action.phone,
+        approvedAmount: action.amount,
+        approvedBy: 'ארי',
+      })
+      return {
+        reply: p('agent.engageLocked', 'נעלתי שיבוץ: {name} ל{store}.', {
+          name: locked.professionalName,
+          store: action.storeName,
+        }),
+        links: [
+          {
+            href: `/ops/tickets/${action.ticketId}`,
+            label: p('agent.ticketLink', 'לתקלה'),
+          },
+        ],
+      }
+    } catch (error) {
+      return {
+        reply:
+          error instanceof Error
+            ? error.message
+            : p('agent.engageFailed', 'לא הצלחתי לנעול שיבוץ.'),
+        links: [],
+      }
+    }
+  }
+  if (action.kind === 'close_ticket') {
+    try {
+      await updateStatus(action.ticketId, action.status, null, {
+        overrideReason: 'אישור ארי בוואטסאפ',
+        actorRoles: ['global_maintenance'],
+        ariManualClose: action.status === 'closed',
+      })
+      const label = TICKET_STATUS_LABELS_HE[action.status] ?? action.status
+      return {
+        reply: p(
+          'agent.statusUpdated',
+          'עדכנתי את {ticket} ב{store} ל«{status}».',
+          {
+            ticket: action.displayNumber || 'התקלה',
+            store: action.storeName,
+            status: label,
+          },
+        ),
+        links: [
+          {
+            href: `/ops/tickets/${action.ticketId}`,
+            label: action.displayNumber || p('agent.ticketLink', 'לתקלה'),
+          },
+        ],
+      }
+    } catch (error) {
+      return {
+        reply:
+          error instanceof Error
+            ? error.message
+            : p('agent.statusFailed', 'לא הצלחתי לעדכן סטטוס.'),
+        links: [],
+      }
+    }
+  }
+  try {
+    const result = await decideBundleVisit({
+      spendId: action.spendId,
+      approve: true,
+      actor: 'ארי',
+    })
+    return {
+      reply: result.reply,
+      links: [{ href: '/ops/approvals', label: p('agent.approvalsLink', 'לאישורים') }],
+    }
+  } catch (error) {
+    return {
+      reply:
+        error instanceof Error
+          ? error.message
+          : p('agent.bundleFailed', 'לא הצלחתי לאשר את הביקור.'),
+      links: [],
     }
   }
 }
@@ -707,28 +921,41 @@ export function buildAriTools(input: {
   locale: Locale
   open: OpenFaultHint[]
   papers?: DuePaper[]
+  gear?: RepeatGear[]
   waitingSpends?: WaitingSpendHint[]
   bookPros?: BookProHint[]
   cards?: BundleCard[]
   bands?: PriceBand[]
   source: 'web_fallback' | 'whatsapp'
+  /** WhatsApp waId — enables confirm stash + focus memory. */
+  memoryKey?: string | null
   collectLink: (link: AriLink) => void
 }) {
   const {
     locale,
     open,
     papers = [],
+    gear = [],
     waitingSpends = [],
     bookPros = [],
     cards = [],
     bands = [],
     source,
+    memoryKey = null,
     collectLink,
   } = input
   const p = (he: string, vars?: Record<string, string | number>) =>
     phrase(locale, he, vars)
   const ap = (key: string, he: string, vars?: Record<string, string | number>) =>
     agentPhrase(locale, key, he, vars)
+  const noteFocus = (fault: OpenFaultHint) => {
+    if (!memoryKey || !fault.id) return
+    rememberAriWaFocus(memoryKey, {
+      ticketId: fault.id,
+      displayNumber: fault.displayNumber,
+      storeName: fault.storeName,
+    })
+  }
 
   return {
     open_ops_screen: tool({
@@ -987,19 +1214,25 @@ export function buildAriTools(input: {
     }),
     set_spend_decision: tool({
       description:
-        'Approve, reject, or request more info on a waiting spend (HQ/Ari only). Clarify when more than one match.',
+        'Approve, reject, or request more info on a waiting spend (HQ/Ari only). For approve, call once without confirmed to ask, then again with confirmed=true after Ari says yes — or let him reply «כן».',
       inputSchema: z.object({
         decision: z.enum(['approved', 'rejected', 'needs_info']),
         spendId: z.string().optional().describe('Spend id when known'),
         store: z.string().optional().describe('Store name/code to disambiguate'),
+        confirmed: z
+          .boolean()
+          .optional()
+          .describe('true only after Ari explicitly confirmed an approve'),
       }),
-      execute: async ({ decision, spendId, store }) => {
+      execute: async ({ decision, spendId, store, confirmed }) => {
         const result = setSpendDecisionText({
           spends: waitingSpends,
           decision,
           spendId,
           storeHint: store,
           locale,
+          confirmed: confirmed === true,
+          memoryKey,
         })
         if (result.href) {
           collectLink({
@@ -1007,12 +1240,13 @@ export function buildAriTools(input: {
             label: ap('agent.approvalsLink', 'לאישורים'),
           })
         }
-        await persistOpsLedger().catch(() => undefined)
+        if (result.ok) await persistOpsLedger().catch(() => undefined)
         return {
           ok: result.ok,
           message: result.message,
           href: result.href,
           spendId: result.spendId,
+          needsConfirm: result.needsConfirm === true,
         }
       },
     }),
@@ -1089,19 +1323,29 @@ export function buildAriTools(input: {
     }),
     draft_engagement: tool({
       description:
-        'Lock a professional engagement (name/phone/amount) on an open fault — same path as the ticket UI.',
+        'Lock a professional engagement (name/phone/amount) on an open fault. When amount is set, ask confirm first unless confirmed=true.',
       inputSchema: z.object({
-        store: z.string().describe('Store with the open fault'),
+        store: z.string().optional().describe('Store with the open fault'),
+        ticket: z
+          .string()
+          .optional()
+          .describe('Ticket display number or id (e.g. OC-10482)'),
         name: z.string().min(2).describe('Professional name'),
         phone: z.string().min(9).describe('Professional phone'),
         amount: z.number().positive().optional().describe('Approved amount ILS'),
+        confirmed: z
+          .boolean()
+          .optional()
+          .describe('true only after Ari confirmed a priced lock'),
       }),
-      execute: async ({ store, name, phone, amount }) => {
-        const storeHit = storeHits(store)
-        if (storeHit.kind === 'many') {
-          return { ok: false, message: clarifyStores(storeHit.stores, locale) }
+      execute: async ({ store, ticket, name, phone, amount, confirmed }) => {
+        if (store?.trim()) {
+          const storeHit = storeHits(store)
+          if (storeHit.kind === 'many') {
+            return { ok: false, message: clarifyStores(storeHit.stores, locale) }
+          }
         }
-        const hit = faultHits(open, store)
+        const hit = faultHits(open, store, ticket)
         if (hit.kind === 'many') {
           return { ok: false, message: clarifyFaults(hit.faults, locale) }
         }
@@ -1114,6 +1358,31 @@ export function buildAriTools(input: {
             ),
           }
         }
+        if (amount != null && amount > 0 && !confirmed) {
+          if (memoryKey) {
+            setAriPendingAction(memoryKey, {
+              kind: 'lock_engagement',
+              ticketId: hit.fault.id,
+              storeName: hit.fault.storeName,
+              name,
+              phone,
+              amount,
+            })
+          }
+          return {
+            ok: false,
+            needsConfirm: true,
+            message: ap(
+              'agent.engageConfirm',
+              'לאשר נעילת {name} ב{amount} לסניף {store}? השב «כן».',
+              {
+                name,
+                amount: formatIls(amount),
+                store: hit.fault.storeName,
+              },
+            ),
+          }
+        }
         try {
           const locked = await lockEngagement({
             ticketId: hit.fault.id,
@@ -1122,6 +1391,8 @@ export function buildAriTools(input: {
             approvedAmount: amount,
             approvedBy: 'ארי',
           })
+          noteFocus(hit.fault)
+          if (memoryKey) clearAriPendingAction(memoryKey)
           collectLink({
             href: `/ops/tickets/${hit.fault.id}`,
             label: hit.fault.displayNumber || p('לתקלה'),
@@ -1144,6 +1415,684 @@ export function buildAriTools(input: {
                 : ap('agent.engageFailed', 'לא הצלחתי לנעול שיבוץ.'),
           }
         }
+      },
+    }),
+    update_ticket_status: tool({
+      description:
+        'Change ticket status (triaged / in_progress / waiting_vendor / resolved / closed / cancelled). Closing or resolving requires confirmed=true or Ari replying «כן».',
+      inputSchema: z.object({
+        status: z.enum([
+          'triaged',
+          'assigned',
+          'awaiting_info',
+          'in_progress',
+          'waiting_vendor',
+          'waiting_parts',
+          'resolved',
+          'closed',
+          'cancelled',
+        ]),
+        store: z.string().optional(),
+        ticket: z.string().optional().describe('OC-… or ticket id'),
+        confirmed: z.boolean().optional(),
+      }),
+      execute: async ({ status, store, ticket, confirmed }) => {
+        const hit = faultHits(open, store, ticket)
+        if (hit.kind === 'many') {
+          return { ok: false, message: clarifyFaults(hit.faults, locale) }
+        }
+        if (hit.kind !== 'one' || !hit.fault.id) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.whichFaultStatus',
+              'באיזו תקלה לעדכן סטטוס? כתוב מספר תקלה או סניף.',
+            ),
+          }
+        }
+        const destructive =
+          status === 'resolved' || status === 'closed' || status === 'cancelled'
+        if (destructive && !confirmed) {
+          if (memoryKey) {
+            setAriPendingAction(memoryKey, {
+              kind: 'close_ticket',
+              ticketId: hit.fault.id,
+              storeName: hit.fault.storeName,
+              displayNumber: hit.fault.displayNumber,
+              status,
+            })
+          }
+          const label = TICKET_STATUS_LABELS_HE[status as TicketStatus] ?? status
+          return {
+            ok: false,
+            needsConfirm: true,
+            message: ap(
+              'agent.statusConfirm',
+              'לאשר עדכון {ticket} ב{store} ל«{status}»? השב «כן».',
+              {
+                ticket: hit.fault.displayNumber || 'התקלה',
+                store: hit.fault.storeName,
+                status: label,
+              },
+            ),
+          }
+        }
+        try {
+          await updateStatus(hit.fault.id, status, null, {
+            overrideReason: 'אישור ארי בוואטסאפ',
+            actorRoles: ['global_maintenance'],
+            ariManualClose: status === 'closed',
+          })
+          noteFocus(hit.fault)
+          if (memoryKey) clearAriPendingAction(memoryKey)
+          collectLink({
+            href: `/ops/tickets/${hit.fault.id}`,
+            label: hit.fault.displayNumber || p('לתקלה'),
+          })
+          const label = TICKET_STATUS_LABELS_HE[status as TicketStatus] ?? status
+          return {
+            ok: true,
+            message: ap(
+              'agent.statusUpdated',
+              'עדכנתי את {ticket} ב{store} ל«{status}».',
+              {
+                ticket: hit.fault.displayNumber || 'התקלה',
+                store: hit.fault.storeName,
+                status: label,
+              },
+            ),
+          }
+        } catch (error) {
+          return {
+            ok: false,
+            message:
+              error instanceof Error
+                ? error.message
+                : ap('agent.statusFailed', 'לא הצלחתי לעדכן סטטוס.'),
+          }
+        }
+      },
+    }),
+    correct_ticket_classification: tool({
+      description: 'Correct category and/or priority on an open fault.',
+      inputSchema: z.object({
+        store: z.string().optional(),
+        ticket: z.string().optional(),
+        category: z
+          .enum([
+            'hvac',
+            'electrical',
+            'electrical_hazard',
+            'plumbing',
+            'security',
+            'it',
+            'cleaning',
+            'other',
+          ])
+          .optional(),
+        priority: z.enum(['critical', 'high', 'medium', 'low']).optional(),
+        reason: z.string().optional(),
+      }),
+      execute: async ({ store, ticket, category, priority, reason }) => {
+        const hit = faultHits(open, store, ticket)
+        if (hit.kind === 'many') {
+          return { ok: false, message: clarifyFaults(hit.faults, locale) }
+        }
+        if (hit.kind !== 'one' || !hit.fault.id) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.whichFaultClassify',
+              'באיזו תקלה לתקן סיווג? כתוב מספר או סניף.',
+            ),
+          }
+        }
+        if (!category && !priority) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.classifyNeedFields',
+              'מה לתקן — קטגוריה, עדיפות, או שניהם?',
+            ),
+          }
+        }
+        try {
+          const current = await getById(hit.fault.id)
+          if (!current) {
+            return {
+              ok: false,
+              message: ap('agent.ticketMissing', 'התקלה לא נמצאה.'),
+            }
+          }
+          const resolvedCategory = normalizeTicketCategory(
+            category ?? current.category,
+          )
+          const resolvedPriority = (priority ??
+            current.priority) as TicketPriority
+          if (
+            !(TICKET_CATEGORIES as readonly string[]).includes(resolvedCategory)
+          ) {
+            return { ok: false, message: ap('agent.badCategory', 'קטגוריה לא חוקית.') }
+          }
+          if (!(TICKET_PRIORITIES as readonly string[]).includes(resolvedPriority)) {
+            return { ok: false, message: ap('agent.badPriority', 'עדיפות לא חוקית.') }
+          }
+          await correctClassification(hit.fault.id, {
+            category: resolvedCategory,
+            priority: resolvedPriority,
+            reason: reason ?? 'תיקון מארי בוואטסאפ',
+            actorId: null,
+          })
+          noteFocus(hit.fault)
+          collectLink({
+            href: `/ops/tickets/${hit.fault.id}`,
+            label: hit.fault.displayNumber || p('לתקלה'),
+          })
+          return {
+            ok: true,
+            message: ap(
+              'agent.classified',
+              'תיקנתי סיווג ל{ticket}: {category} / {priority}.',
+              {
+                ticket: hit.fault.displayNumber || hit.fault.storeName,
+                category: resolvedCategory,
+                priority: resolvedPriority,
+              },
+            ),
+          }
+        } catch (error) {
+          return {
+            ok: false,
+            message:
+              error instanceof Error
+                ? error.message
+                : ap('agent.classifyFailed', 'לא הצלחתי לתקן סיווג.'),
+          }
+        }
+      },
+    }),
+    cancel_engagement: tool({
+      description: 'Cancel the locked professional engagement on an open fault.',
+      inputSchema: z.object({
+        store: z.string().optional(),
+        ticket: z.string().optional(),
+      }),
+      execute: async ({ store, ticket }) => {
+        const hit = faultHits(open, store, ticket)
+        if (hit.kind === 'many') {
+          return { ok: false, message: clarifyFaults(hit.faults, locale) }
+        }
+        if (hit.kind !== 'one' || !hit.fault.id) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.whichFaultEngage',
+              'באיזו תקלה לבטל שיבוץ?',
+            ),
+          }
+        }
+        try {
+          const cancelled = await cancelEngagement(hit.fault.id)
+          if (!cancelled) {
+            return {
+              ok: false,
+              message: ap(
+                'agent.noEngagement',
+                'אין שיבוץ פעיל לבטל בתקלה הזו.',
+              ),
+            }
+          }
+          noteFocus(hit.fault)
+          collectLink({
+            href: `/ops/tickets/${hit.fault.id}`,
+            label: hit.fault.displayNumber || p('לתקלה'),
+          })
+          return {
+            ok: true,
+            message: ap(
+              'agent.engageCancelled',
+              'ביטלתי את השיבוץ ב{store}.',
+              { store: hit.fault.storeName },
+            ),
+          }
+        } catch (error) {
+          return {
+            ok: false,
+            message:
+              error instanceof Error
+                ? error.message
+                : ap('agent.engageCancelFailed', 'לא הצלחתי לבטל שיבוץ.'),
+          }
+        }
+      },
+    }),
+    complete_task: tool({
+      description: 'Mark an ops task done by id or title fragment.',
+      inputSchema: z.object({
+        taskId: z.string().optional(),
+        title: z.string().optional().describe('Title fragment to match'),
+      }),
+      execute: async ({ taskId, title }) => {
+        const tasks = listTasks().filter((task) => !task.done)
+        let target =
+          taskId?.trim()
+            ? tasks.find((task) => task.id === taskId.trim())
+            : undefined
+        if (!target && title?.trim()) {
+          const q = title.trim().toLowerCase()
+          const matches = tasks.filter((task) =>
+            task.title.toLowerCase().includes(q),
+          )
+          if (matches.length > 1) {
+            return {
+              ok: false,
+              message: ap(
+                'agent.whichTask',
+                'איזו משימה? {names}',
+                {
+                  names: matches
+                    .slice(0, 3)
+                    .map((task) => task.title)
+                    .join(' / '),
+                },
+              ),
+            }
+          }
+          target = matches[0]
+        }
+        if (!target) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.taskNotFound',
+              'לא מצאתי משימה פתוחה להתאמה.',
+            ),
+          }
+        }
+        try {
+          toggleTask(target.id, true)
+          await persistOpsLedger().catch(() => undefined)
+          collectLink({
+            href: `/ops/tasks#task-${target.id}`,
+            label: ap('agent.tasksLink', 'למשימות'),
+          })
+          return {
+            ok: true,
+            message: ap(
+              'agent.taskDone',
+              'סימנתי כבוצעה: {title}.',
+              { title: target.title },
+            ),
+          }
+        } catch (error) {
+          return {
+            ok: false,
+            message:
+              error instanceof Error
+                ? error.message
+                : ap('agent.taskFailed', 'לא הצלחתי לסמן משימה.'),
+          }
+        }
+      },
+    }),
+    renew_document_expiry: tool({
+      description:
+        'Renew / extend a store document expiry (calibration / permit). Prefer overdue papers from the snapshot.',
+      inputSchema: z.object({
+        store: z.string().describe('Store name or code'),
+        label: z
+          .string()
+          .optional()
+          .describe('Document label fragment e.g. כיול / כיבוי אש'),
+        documentId: z.string().optional(),
+        expiry: z
+          .string()
+          .describe('New expiry ISO or YYYY-MM-DD'),
+      }),
+      execute: async ({ store, label, documentId, expiry }) => {
+        const storeHit = storeHits(store)
+        if (storeHit.kind === 'many') {
+          return { ok: false, message: clarifyStores(storeHit.stores, locale) }
+        }
+        if (storeHit.kind !== 'one') {
+          return {
+            ok: false,
+            message: ap('agent.whichStoreOpen', 'באיזה סניף? כתוב שם או קוד סניף.'),
+          }
+        }
+        const due = normalizeDueAt(expiry)
+        if (!due) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.badExpiry',
+              'תאריך תוקף לא תקין. השתמש ב-YYYY-MM-DD.',
+            ),
+          }
+        }
+        const docs = listDocuments().filter(
+          (doc) =>
+            !doc.renewed &&
+            (doc.storeName.includes(storeHit.store.name) ||
+              storeHit.store.name.includes(doc.storeName) ||
+              doc.storeCode === storeHit.store.code),
+        )
+        let target = documentId
+          ? docs.find((doc) => doc.id === documentId)
+          : undefined
+        if (!target && label?.trim()) {
+          const q = label.trim().toLowerCase()
+          const matches = docs.filter(
+            (doc) =>
+              doc.docType.toLowerCase().includes(q) ||
+              (doc.title ?? '').toLowerCase().includes(q) ||
+              papers.some(
+                (paper) =>
+                  paper.documentId === doc.id &&
+                  paper.label.toLowerCase().includes(q),
+              ),
+          )
+          if (matches.length > 1) {
+            return {
+              ok: false,
+              message: ap(
+                'agent.whichDoc',
+                'איזה מסמך? יש כמה התאמות בסניף.',
+              ),
+            }
+          }
+          target = matches[0]
+        }
+        if (!target && papers.length > 0) {
+          const paper = papers.find(
+            (row) =>
+              row.documentId &&
+              (row.storeName.includes(storeHit.store.name) ||
+                storeHit.store.name.includes(row.storeName)),
+          )
+          if (paper?.documentId) {
+            target = docs.find((doc) => doc.id === paper.documentId)
+          }
+        }
+        if (!target && docs.length === 1) target = docs[0]
+        if (!target) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.docNotFound',
+              'לא מצאתי מסמך לחידוש בסניף. מסמכים: /ops/documents',
+            ),
+          }
+        }
+        try {
+          renewStoredDocument(target.id, {
+            sourceUrl: target.sourceUrl || `/ops/documents`,
+            storagePath: target.storagePath ?? null,
+            extractedExpiry: due.slice(0, 10),
+          })
+          await persistOpsLedger().catch(() => undefined)
+          collectLink({
+            href: '/ops/documents',
+            label: ap('agent.documentsLink', 'מסמכים'),
+          })
+          return {
+            ok: true,
+            message: ap(
+              'agent.docRenewed',
+              'חידשתי תוקף ל{label} ב{store} עד {expiry}.',
+              {
+                label: target.title || target.docType,
+                store: storeHit.store.name,
+                expiry: due.slice(0, 10),
+              },
+            ),
+          }
+        } catch (error) {
+          try {
+            setDocumentExpiry(target.id, due.slice(0, 10))
+            await persistOpsLedger().catch(() => undefined)
+            return {
+              ok: true,
+              message: ap(
+                'agent.docExpirySet',
+                'עדכנתי תוקף ל{label} ב{store} עד {expiry}.',
+                {
+                  label: target.title || target.docType,
+                  store: storeHit.store.name,
+                  expiry: due.slice(0, 10),
+                },
+              ),
+            }
+          } catch {
+            return {
+              ok: false,
+              message:
+                error instanceof Error
+                  ? error.message
+                  : ap('agent.docRenewFailed', 'לא הצלחתי לחדש מסמך.'),
+            }
+          }
+        }
+      },
+    }),
+    approve_bundle_visit: tool({
+      description:
+        'Approve a bundled visit spend (combine faults into one visit). Requires confirmed=true or Ari «כן».',
+      inputSchema: z.object({
+        spendId: z.string().optional(),
+        store: z.string().optional(),
+        confirmed: z.boolean().optional(),
+      }),
+      execute: async ({ spendId, store, confirmed }) => {
+        let pool = waitingSpends
+        if (spendId?.trim()) {
+          pool = waitingSpends.filter((row) => row.id === spendId.trim())
+        } else if (store?.trim()) {
+          const hit = storeHits(store)
+          if (hit.kind === 'many') {
+            return { ok: false, message: clarifyStores(hit.stores, locale) }
+          }
+          if (hit.kind === 'one') {
+            pool = waitingSpends.filter(
+              (row) =>
+                row.storeName.includes(hit.store.name) ||
+                hit.store.name.includes(row.storeName),
+            )
+          }
+        }
+        // Prefer spends that look like bundle visits in reason/scope text.
+        const bundles = pool.filter((row) =>
+          /ביקור|bundle|איחוד|כמה תקלות/i.test(row.reason),
+        )
+        const candidates = bundles.length > 0 ? bundles : pool
+        if (candidates.length === 0) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.bundleNotFound',
+              'לא מצאתי הזמנת ביקור ממתינה. אישורים: /ops/approvals',
+            ),
+          }
+        }
+        if (candidates.length > 1) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.whichBundle',
+              'איזו הזמנה? {names}',
+              {
+                names: candidates
+                  .slice(0, 3)
+                  .map((row) => `${row.storeName} ${formatIls(row.amount)}`)
+                  .join(' / '),
+              },
+            ),
+          }
+        }
+        const target = candidates[0]!
+        if (!confirmed) {
+          if (memoryKey) {
+            setAriPendingAction(memoryKey, {
+              kind: 'approve_bundle',
+              spendId: target.id,
+              storeName: target.storeName,
+              amount: target.amount,
+            })
+          }
+          return {
+            ok: false,
+            needsConfirm: true,
+            message: ap(
+              'agent.bundleConfirm',
+              'לאשר ביקור מאוחד ב{store} ב{amount}? השב «כן».',
+              {
+                store: target.storeName,
+                amount: formatIls(target.amount),
+              },
+            ),
+          }
+        }
+        try {
+          const result = await decideBundleVisit({
+            spendId: target.id,
+            approve: true,
+            actor: 'ארי',
+          })
+          if (memoryKey) clearAriPendingAction(memoryKey)
+          collectLink({
+            href: '/ops/approvals',
+            label: ap('agent.approvalsLink', 'לאישורים'),
+          })
+          return { ok: true, message: result.reply }
+        } catch (error) {
+          return {
+            ok: false,
+            message:
+              error instanceof Error
+                ? error.message
+                : ap('agent.bundleFailed', 'לא הצלחתי לאשר את הביקור.'),
+          }
+        }
+      },
+    }),
+    create_prevention_task: tool({
+      description:
+        'Create a prevention follow-up task from repeating equipment / gear in the snapshot.',
+      inputSchema: z.object({
+        store: z.string().describe('Store with repeating gear'),
+        equipment: z
+          .string()
+          .optional()
+          .describe('Equipment name fragment when several repeat'),
+      }),
+      execute: async ({ store, equipment }) => {
+        const storeHit = storeHits(store)
+        if (storeHit.kind === 'many') {
+          return { ok: false, message: clarifyStores(storeHit.stores, locale) }
+        }
+        if (storeHit.kind !== 'one') {
+          return {
+            ok: false,
+            message: ap('agent.whichStoreOpen', 'באיזה סניף? כתוב שם או קוד סניף.'),
+          }
+        }
+        let rows = gear.filter(
+          (row) =>
+            row.storeName.includes(storeHit.store.name) ||
+            storeHit.store.name.includes(row.storeName),
+        )
+        if (equipment?.trim()) {
+          const q = equipment.trim().toLowerCase()
+          rows = rows.filter((row) => row.name.toLowerCase().includes(q))
+        }
+        if (rows.length === 0) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.gearNone',
+              'אין ציוד חוזר בסניף הזה בחלון 180 הימים.',
+            ),
+          }
+        }
+        if (rows.length > 1 && !equipment?.trim()) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.whichGear',
+              'איזה ציוד? {names}',
+              {
+                names: rows
+                  .slice(0, 3)
+                  .map((row) => `${row.name} (${row.times}×)`)
+                  .join(' / '),
+              },
+            ),
+          }
+        }
+        const row = rows[0]!
+        const title = `מניעה: בדיקת ${row.name} בסניף ${storeHit.store.name}`
+        const created = addTask({
+          title,
+          storeId: israelStoreId(
+            storeHit.store.stableKey ?? storeHit.store.code,
+          ),
+          storeCode: storeHit.store.code,
+          assignee: null,
+          dueAt: null,
+          ticketId: null,
+          documentId: null,
+          spendId: null,
+          needsClarification: false,
+          clarification: null,
+          repeatDays: 90,
+        })
+        await persistOpsLedger().catch(() => undefined)
+        collectLink({
+          href: `/ops/tasks#task-${created.id}`,
+          label: ap('agent.tasksLink', 'למשימות'),
+        })
+        return {
+          ok: true,
+          message: ap(
+            'agent.preventionCreated',
+            'פתחתי משימת מניעה ל{name} ב{store} ({times} תקלות ב־180 יום).',
+            {
+              name: row.name,
+              store: storeHit.store.name,
+              times: row.times,
+            },
+          ),
+          taskId: created.id,
+        }
+      },
+    }),
+    confirm_pending_action: tool({
+      description:
+        'Execute the last destructive action Ari was asked to confirm (approve spend, lock price, close ticket, approve bundle).',
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!memoryKey) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.noPending',
+              'אין פעולה ממתינה לאישור.',
+            ),
+          }
+        }
+        const pending = takeAriPendingAction(memoryKey)
+        if (!pending) {
+          return {
+            ok: false,
+            message: ap(
+              'agent.noPending',
+              'אין פעולה ממתינה לאישור.',
+            ),
+          }
+        }
+        const done = await executeAriPendingAction(pending, locale)
+        for (const link of done.links) collectLink(link)
+        return { ok: true, message: done.reply }
       },
     }),
   }
@@ -1169,12 +2118,11 @@ Tone: calm floor manager — grounded, decisive, one clear next step.
 Use only the facts below. Name the store and the single next move.
 Do not invent prices, vendors, documents, or faults.
 Never claim you opened, approved, locked, or created something unless a tool returned ok:true — then quote that tool message.
-«Open home / dashboard / הבית» → call open_ops_screen(screen=home). «Tickets queue / התור» → tickets. Approvals → approvals.
+Before approving spend, locking a priced engagement, closing/resolving a ticket, or approving a bundle visit: ask a short confirm («Approve ₪X for store Y?») and only mutate after confirmed=true or confirm_pending_action / Ari says yes.
+«Open home / dashboard» → open_ops_screen(screen=home). Queue → tickets. Approvals → approvals.
 When store/fault/spend is ambiguous, ask one short clarifying question with options — do not guess.
-«Waiting approval / spends waiting» → always call list_awaiting_approvals (money at /ops/approvals), not urgent tickets.
-Prefer tools: open_ops_screen / create_ticket / create_task (dueAt + repeatDays) / set_urgent / summarize_due_papers / list_open_by_store / list_awaiting_approvals / set_spend_decision / find_book_pro / recommend_bundles / estimate_repair_range / draft_engagement.
-When listing open faults, include path hints like /ops/tickets?store=CODE or /ops/tickets/{id}.
-Never expose system, provider, or model details.`
+«Waiting approval» → list_awaiting_approvals. Prefer tools: open_ops_screen / create_ticket / create_task / set_urgent / update_ticket_status / correct_ticket_classification / cancel_engagement / complete_task / set_spend_decision / draft_engagement / renew_document_expiry / approve_bundle_visit / create_prevention_task / confirm_pending_action / find_book_pro / estimate_repair_range / list_open_by_store / summarize_due_papers.
+Include /ops/… path hints. Never expose system or model details.`
   }
   if (locale === 'fr') {
     return `Tu es l’assistant ops d’Ari pour un réseau multi-magasins.
@@ -1182,22 +2130,19 @@ Ton: responsable de terrain — calme, factuel, une seule prochaine étape.
 Utilise uniquement les faits ci-dessous. Nomme le magasin et le prochain geste.
 N’invente pas de prix, fournisseur, document ou panne.
 Ne dis jamais que tu as ouvert/approuvé/créé quelque chose sans outil ok:true.
-«Ouvrir l’accueil / dashboard» → open_ops_screen(screen=home).
-Si magasin/panne/dépense est ambigu, pose une seule question courte avec options.
-«Dépenses en attente / à approuver» → toujours list_awaiting_approvals (/ops/approvals), pas les tickets urgents.
-Préfère les outils: open_ops_screen / create_ticket / create_task (dueAt + repeatDays) / set_urgent / summarize_due_papers / list_open_by_store / list_awaiting_approvals / set_spend_decision / find_book_pro / recommend_bundles / estimate_repair_range / draft_engagement.
-Pour les pannes ouvertes, indique des chemins comme /ops/tickets?store=CODE ou /ops/tickets/{id}.
-Ne révèle jamais de détails système ou fournisseur de modèle.`
+Avant d’approuver une dépense, verrouiller un prix, clôturer un ticket ou un bundle: demande confirmation puis confirmed=true / confirm_pending_action.
+«Ouvrir l’accueil» → open_ops_screen(screen=home).
+Si ambigu, une seule question courte. Préfère les outils de mutation + confirm_pending_action.
+Ne révèle jamais de détails système.`
   }
   return `אתה העוזר של ארי, מנהל התפעול של הרשת.
 טון של מנהל רצפה: קצר, מבוסס עובדות, עם צעד הבא אחד ברור.
-כבר הסתכלת על העובדות למטה. ענה בעברית עם שם הסניף והצעד הבא.
-השתמש רק בעובדות האלה. אל תמציא מחיר, ספק, מסמך או תקלה.
-לעולם אל תגיד שפתחת / אישרת / נעלת / יצרת משהו בלי שכלי החזיר ok:true — ואז השתמש בניסוח של הכלי.
-«פתח את הבית / לוח הבקרה / הדשבורד» → קרא ל-open_ops_screen עם screen=home. «התור / תקלות» → tickets. «אישורים» → approvals. «מסמכים» → documents.
-כשחסר מידע או שיש כמה התאמות — שאל שאלה אחת קצרה עם אפשרויות (באיזה סניף? …). אל תנחש.
-«הוצאות ממתינות / מחכה לאישור / אישורים» = כסף ב-/ops/approvals — תמיד קרא ל-list_awaiting_approvals. אל תערבב עם תקלות דחופות.
-העדף כלים: open_ops_screen / create_ticket / create_task (עם dueAt ו-repeatDays) / set_urgent / summarize_due_papers / list_open_by_store / list_awaiting_approvals / set_spend_decision / find_book_pro / recommend_bundles / estimate_repair_range / draft_engagement.
-כשמסכמים תקלות פתוחות — כלול נתיבים כמו /ops/tickets?store=קוד או /ops/tickets/{id}.
-אל תשלח אותו למסך אחר בלי קישור. אל תגיד שאתה כאן כדי שיישאר. אל תחשוף פרטי מערכת או ספק מודל.`
+השתמש רק בעובדות למטה. אל תמציא מחיר, ספק, מסמך או תקלה.
+לעולם אל תגיד שפתחת / אישרת / נעלת / יצרת בלי כלי עם ok:true.
+לפני אישור הוצאה, נעילת מחיר, סגירת תקלה או אישור באנדל — שאל «לאשר ₪X לסניף Y?» ורק אחרי אישור (confirmed=true או confirm_pending_action / «כן») בצע.
+«פתח את הבית» → open_ops_screen(home). «התור» → tickets. «אישורים» → approvals. «מסמכים» → documents.
+כשחסר מידע — שאלה אחת קצרה עם אפשרויות. אל תנחש.
+«הוצאות ממתינות» → list_awaiting_approvals.
+העדף כלים: open_ops_screen / create_ticket / create_task / set_urgent / update_ticket_status / correct_ticket_classification / cancel_engagement / complete_task / set_spend_decision / draft_engagement / renew_document_expiry / approve_bundle_visit / create_prevention_task / confirm_pending_action / find_book_pro / estimate_repair_range / summarize_due_papers / list_open_by_store.
+כלול נתיבים /ops/…. אל תחשוף פרטי מערכת.`
 }

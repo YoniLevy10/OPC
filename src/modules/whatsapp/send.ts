@@ -361,6 +361,11 @@ export type SendWhatsAppTemplateParams = {
   languageCode?: string
   /** Positional body variables for templates with {{1}}, {{2}}, … */
   bodyParameters?: string[]
+  /**
+   * Dynamic URL button suffixes (Meta button sub_type=url).
+   * Index 0 = first URL button's {{1}} path segment.
+   */
+  urlButtonParameters?: string[]
   phoneNumberId?: string | null
   ticketId?: string | null
   supabase?: SupabaseClient
@@ -397,6 +402,9 @@ export async function sendWhatsAppTemplate(
   const languageCode =
     params.languageCode?.trim() || defaultSessionTemplateLang()
   const bodyParameters = (params.bodyParameters ?? [])
+    .map((p) => p.trim())
+    .filter(Boolean)
+  const urlButtonParameters = (params.urlButtonParameters ?? [])
     .map((p) => p.trim())
     .filter(Boolean)
   let lastHttpStatus: number | undefined
@@ -436,6 +444,24 @@ export async function sendWhatsAppTemplate(
   if (token && phoneNumberId) {
     dryRun = false
     try {
+      const components: Array<Record<string, unknown>> = []
+      if (bodyParameters.length > 0) {
+        components.push({
+          type: 'body',
+          parameters: bodyParameters.map((text) => ({
+            type: 'text',
+            text,
+          })),
+        })
+      }
+      urlButtonParameters.forEach((text, index) => {
+        components.push({
+          type: 'button',
+          sub_type: 'url',
+          index: String(index),
+          parameters: [{ type: 'text', text }],
+        })
+      })
       const res = await fetch(
         `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
         {
@@ -452,19 +478,7 @@ export async function sendWhatsAppTemplate(
             template: {
               name: templateName,
               language: { code: languageCode },
-              ...(bodyParameters.length > 0
-                ? {
-                    components: [
-                      {
-                        type: 'body',
-                        parameters: bodyParameters.map((text) => ({
-                          type: 'text',
-                          text,
-                        })),
-                      },
-                    ],
-                  }
-                : {}),
+              ...(components.length > 0 ? { components } : {}),
             },
           }),
         },
@@ -522,6 +536,7 @@ export async function sendWhatsAppTemplate(
         templateName,
         languageCode,
         bodyParameters,
+        urlButtonParameters,
         purpose,
       },
     })
@@ -545,6 +560,7 @@ export async function sendWhatsAppTemplate(
         templateName,
         languageCode,
         bodyParameters,
+        urlButtonParameters,
       },
       phoneNumberId,
       ticketId: params.ticketId,

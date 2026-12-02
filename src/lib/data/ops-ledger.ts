@@ -47,9 +47,21 @@ export function deskDecisionPhones(): string[] {
 
 /**
  * Who receives proactive desk alerts (WhatsApp).
- * Ari always. The test desk number only when MAINTAINOS_DESK_TEST_PHONE=1.
+ *
+ * Override (pilot/tests): MAINTAINOS_DESK_NOTIFY_PHONES=0548102688
+ * — comma-separated list becomes the sole notify targets (rollback: set to
+ * 0509881951 or unset).
+ *
+ * Default: Ari always; test desk only when MAINTAINOS_DESK_TEST_PHONE=1.
  */
 export function deskNotifyPhones(): string[] {
+  const override = process.env.MAINTAINOS_DESK_NOTIFY_PHONES?.trim()
+  if (override) {
+    return override
+      .split(/[,;\s]+/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+  }
   const phones = [ARI_PHONE]
   if (process.env.MAINTAINOS_DESK_TEST_PHONE === '1') phones.push(TEST_DESK_PHONE)
   return phones

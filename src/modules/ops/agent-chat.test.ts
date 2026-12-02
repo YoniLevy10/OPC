@@ -324,7 +324,8 @@ describe('briefForAri / ari tools helpers', () => {
     expect(ariSystemPrompt('he')).toContain('find_book_pro')
     expect(ariSystemPrompt('he')).toContain('open_ops_screen')
     expect(ariSystemPrompt('he')).toContain('ok:true')
-    expect(ariSystemPrompt('he')).toContain('/ops/approvals')
+    expect(ariSystemPrompt('he')).toContain('confirm_pending_action')
+    expect(ariSystemPrompt('he')).toContain('/ops/')
     expect(ariSystemPrompt('en')).toContain('list_open_by_store')
     expect(ariSystemPrompt('he')).toContain('שאלה אחת')
   })
@@ -441,14 +442,25 @@ describe('briefForAri / ari tools helpers', () => {
       spends: waiting,
       decision: 'approved',
       locale: 'he',
+      confirmed: true,
     })
     expect(ambiguous.ok).toBe(false)
     expect(ambiguous.message).toContain('איזו הוצאה?')
+    const needsConfirm = setSpendDecisionText({
+      spends: waiting,
+      decision: 'approved',
+      spendId: one.id,
+      locale: 'he',
+    })
+    expect(needsConfirm.ok).toBe(false)
+    expect(needsConfirm.needsConfirm).toBe(true)
+    expect(needsConfirm.message).toContain('לאשר')
     const ok = setSpendDecisionText({
       spends: waiting,
       decision: 'approved',
       spendId: one.id,
       locale: 'he',
+      confirmed: true,
     })
     expect(ok.ok).toBe(true)
     expect(ok.message).toContain('אישרתי')
