@@ -63,7 +63,12 @@ import {
   FOLLOWUP_WANT_UPDATE_ACK,
   isFollowupAllOkReply,
   isFollowupWantUpdateReply,
+  isProShareApproveReply,
 } from './templates'
+import {
+  deliverPendingProShare,
+  parsePendingShare,
+} from '@/modules/inbox/pro-share'
 import type { ReporterTicket } from './intent'
 import {
   confirmStoreFix,
@@ -1363,6 +1368,48 @@ export async function processInboundMessage(
         session,
       )
       return { ok: true, reply: FOLLOWUP_WANT_UPDATE_ACK, state: session.state }
+    }
+
+    // Professional share invite: «אשר קבלה» → send held ticket summary + media.
+    // Must run before pro_coord / human_takeover early returns.
+    {
+      const pendingShare = parsePendingShare(
+        session.draft_payload as Record<string, unknown> | null,
+      )
+      if (
+        pendingShare &&
+        (isProShareApproveReply(text) ||
+          isProShareApproveReply(message.interactiveId))
+      ) {
+        const forceDry =
+          options?.skipOutboundGraph === true ||
+          process.env.MAINTAINOS_FORCE_MEMORY === '1'
+        const delivered = await deliverPendingProShare({
+          waId: message.waId,
+          pack: pendingShare,
+          forceDryRun: forceDry,
+        })
+        logEvent('whatsapp:intake', 'info', 'pro_share_delivered', {
+          waId: message.waId,
+          ticketId: pendingShare.ticketId,
+          ok: delivered.ok,
+          mediaCount: pendingShare.media.length,
+        })
+        // Refresh session draft after clear
+        const refreshed = memGetSession(message.waId)
+        if (refreshed) {
+          session = {
+            ...session,
+            draft_payload: refreshed.draft_payload ?? null,
+          }
+        }
+        return {
+          ok: true,
+          reply: pendingShare.summary,
+          state: session.state,
+          ticketId: pendingShare.ticketId,
+        }
+      }
     }
 
     const visitButton = parseVisitButton(message.interactiveId)

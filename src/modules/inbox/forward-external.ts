@@ -2,26 +2,25 @@ import type { Actor } from '@/lib/auth/types'
 import { AuthError, actorHasHqAccess } from '@/lib/auth/types'
 import {
   MEM_COUNTRY_ID,
-  memAddInboxMessage,
   memGet,
-  memListSessions,
-  memUpsertSession,
   supabaseReady,
 } from '@/lib/data/memory-store'
 import { normalizePhoneDigits } from '@/lib/phone'
-import { phonesMatch } from '@/modules/whatsapp/classify'
-import { humanPauseUntilIso } from '@/modules/whatsapp/human-pause'
-import {
-  sendWhatsAppMedia,
-  sendWhatsAppText,
-  type OutboundMediaKind,
-} from '@/modules/whatsapp/send'
 import { getById } from '@/modules/tickets/service'
 import {
   fetchTicketAttachments,
   mergeEvidence,
 } from '@/modules/tickets/attachments'
 import { canAccessInboxSession } from './authorization'
+import {
+  careWindowOpenForWaId,
+  holdProSharePack,
+  sendProShareInviteTemplate,
+  sendProSharePackLive,
+  type PendingShareMedia,
+  type PendingSharePack,
+} from './pro-share'
+import type { OutboundMediaKind } from '@/modules/whatsapp/send'
 
 export type ForwardExternalResult = {
   sessionWaId: string
@@ -30,6 +29,8 @@ export type ForwardExternalResult = {
   sends: Array<{ kind: string; ok: boolean; dryRun: boolean }>
   summaryPreview: string
   engagementLocked: false
+  /** True when Meta care window was closed — template sent, pack held. */
+  awaitingApproval: boolean
 }
 
 function mediaKindFromEvidence(
@@ -43,6 +44,9 @@ function mediaKindFromEvidence(
 /**
  * Share ticket pack with an external phone (not Midrag book).
  * Opens pro_coord; does NOT lock engagement.
+ *
+ * Outside the 24h care window: send maintainos_pro_share template and hold
+ * summary+media until the pro taps «אשר קבלה».
  */
 export async function forwardTicketPackToExternalPhone(input: {
   actor: Actor
@@ -77,42 +81,6 @@ export async function forwardTicketPackToExternalPhone(input: {
     process.env.MAINTAINOS_WA_OUTBOUND_MEDIA_LIVE !== '1'
 
   const displayName = input.name?.trim() || null
-  const pauseUntil = humanPauseUntilIso()
-  const existing = memListSessions().find((s) => phonesMatch(s.wa_id, waId))
-  let created = false
-  if (!existing) {
-    memUpsertSession({
-      wa_id: waId,
-      country_id: ticket.country_id || MEM_COUNTRY_ID,
-      store_id: ticket.store_id,
-      store_code: ticket.stores?.code ?? null,
-      customer_name: displayName,
-      state: 'done',
-      pending_description: null,
-      human_takeover: true,
-      human_takeover_until: pauseUntil,
-      thread_kind: 'pro_coord',
-      bot_mode: 'never',
-      linked_professional_id: null,
-      linked_ticket_id: ticket.id,
-      last_inbound: null,
-    })
-    created = true
-  } else {
-    memUpsertSession({
-      ...existing,
-      store_id: ticket.store_id,
-      store_code: ticket.stores?.code ?? existing.store_code,
-      customer_name: displayName ?? existing.customer_name ?? null,
-      human_takeover: true,
-      human_takeover_until: pauseUntil,
-      thread_kind: 'pro_coord',
-      bot_mode: 'never',
-      linked_ticket_id: ticket.id,
-      pending_description: existing.pending_description,
-    })
-  }
-
   const storeLabel =
     ticket.stores?.name ||
     ticket.stores?.code ||
@@ -127,67 +95,117 @@ export async function forwardTicketPackToExternalPhone(input: {
     .filter(Boolean)
     .join('\n')
 
-  const sends: ForwardExternalResult['sends'] = []
-
-  const textSend = await sendWhatsAppText({
-    toWaId: waId,
-    text: summary,
-    forceDryRun,
-    purpose: 'ops_reply',
-  })
-  sends.push({
-    kind: 'text',
-    ok: textSend.ok,
-    dryRun: Boolean(textSend.dryRun),
-  })
-  memAddInboxMessage({
-    wa_id: waId,
-    direction: 'outbound',
-    body: summary,
-    ticket_id: ticket.id,
-  })
-
   const attachments = await fetchTicketAttachments(ticket.id)
   const memTicket = memGet(ticket.id)
   const evidence = mergeEvidence(
     attachments,
     memTicket?.messages ?? ticket.messages ?? [],
   )
-
+  const media: PendingShareMedia[] = []
   for (const item of evidence.slice(0, 8)) {
     const kind = mediaKindFromEvidence(item.kind)
     if (!kind) continue
-    const mediaSend = await sendWhatsAppMedia({
-      toWaId: waId,
+    media.push({
       kind,
-      link: item.url,
+      url: item.url,
       caption: `מדיה לתקלה ${ticket.display_number || ''}`.trim(),
+    })
+  }
+
+  const pack: PendingSharePack = {
+    ticketId: ticket.id,
+    summary,
+    media,
+    heldAt: new Date().toISOString(),
+  }
+
+  await holdProSharePack({
+    waId,
+    countryId: ticket.country_id || MEM_COUNTRY_ID,
+    storeId: ticket.store_id,
+    storeCode: ticket.stores?.code ?? null,
+    displayName,
+    pack,
+  })
+
+  const windowOpen = await careWindowOpenForWaId(waId)
+
+  // Cold / expired window → template invite, deliver after «אשר קבלה».
+  if (!windowOpen) {
+    const invite = await sendProShareInviteTemplate({
+      waId,
+      ticketId: ticket.id,
       forceDryRun,
-      purpose: 'ops_reply',
     })
-    sends.push({
-      kind,
-      ok: mediaSend.ok,
-      dryRun: Boolean(mediaSend.dryRun),
+    if (!invite.ok && !invite.dryRun) {
+      throw new Error(
+        invite.error ||
+          'שליחת תבנית האישור לאיש המקצוע נכשלה. בדקו ש־maintainos_pro_share מאושרת ב-Meta.',
+      )
+    }
+    void supabaseReady
+    return {
+      sessionWaId: waId,
+      created: true,
+      dryRun: forceDryRun || invite.dryRun,
+      sends: [
+        {
+          kind: 'template',
+          ok: invite.ok,
+          dryRun: invite.dryRun,
+        },
+      ],
+      summaryPreview: summary,
+      engagementLocked: false,
+      awaitingApproval: true,
+    }
+  }
+
+  // Open window → send pack now. On hard failure, fall back to template invite
+  // (pack remains held because deliver only clears on full success).
+  const live = await sendProSharePackLive({
+    waId,
+    pack,
+    forceDryRun,
+  })
+
+  if (!live.ok && !live.dryRun) {
+    const invite = await sendProShareInviteTemplate({
+      waId,
+      ticketId: ticket.id,
+      forceDryRun,
     })
-    memAddInboxMessage({
-      wa_id: waId,
-      direction: 'outbound',
-      body: `מדיה (${kind})`,
-      ticket_id: ticket.id,
-      media_url: item.url,
-      media_kind: kind,
-    })
+    if (!invite.ok && !invite.dryRun) {
+      throw new Error(
+        invite.error || 'שליחת תבנית האישור לאיש המקצוע נכשלה',
+      )
+    }
+    return {
+      sessionWaId: waId,
+      created: false,
+      dryRun: forceDryRun || invite.dryRun,
+      sends: [
+        {
+          kind: 'template',
+          ok: invite.ok,
+          dryRun: invite.dryRun,
+        },
+      ],
+      summaryPreview: summary,
+      engagementLocked: false,
+      awaitingApproval: true,
+    }
   }
 
   void supabaseReady
 
   return {
     sessionWaId: waId,
-    created,
-    dryRun: forceDryRun || sends.every((s) => s.dryRun),
-    sends,
+    created: false,
+    dryRun: forceDryRun || live.dryRun,
+    sends: live.sends,
     summaryPreview: summary,
     engagementLocked: false,
+    awaitingApproval: false,
   }
 }

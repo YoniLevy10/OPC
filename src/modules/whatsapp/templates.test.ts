@@ -4,11 +4,13 @@ import {
   FOLLOWUP_ALL_OK_ACK,
   FOLLOWUP_WANT_UPDATE_ACK,
   defaultDeskAlertTemplateName,
+  defaultProShareTemplateName,
   defaultSessionTemplateName,
   defaultSessionTemplateLang,
   deskAlertParameter,
   isFollowupAllOkReply,
   isFollowupWantUpdateReply,
+  isProShareApproveReply,
 } from './templates'
 
 describe('META_WA_TEMPLATES', () => {
@@ -37,6 +39,21 @@ describe('META_WA_TEMPLATES', () => {
   it('defaults session template from env or maintainos_followup', () => {
     expect(defaultSessionTemplateName()).toMatch(/^[a-z0-9_]+$/)
     expect(defaultSessionTemplateLang()).toBe('he')
+  })
+
+  it('defines maintainos_pro_share with approve quick reply', () => {
+    expect(META_WA_TEMPLATES.proShare.metaName).toBe('maintainos_pro_share')
+    expect(META_WA_TEMPLATES.proShare.language).toBe('he')
+    expect(META_WA_TEMPLATES.proShare.category).toBe('UTILITY')
+    expect(META_WA_TEMPLATES.proShare.body).toMatch(/תמונה|סרטון/)
+    expect(META_WA_TEMPLATES.proShare.quickReplies).toEqual(['אשר קבלה'])
+    expect(META_WA_TEMPLATES.proShare.quickReplies[0].length).toBeLessThanOrEqual(
+      25,
+    )
+    expect(isProShareApproveReply('אשר קבלה')).toBe(true)
+    expect(isProShareApproveReply('  אשר קבלה  ')).toBe(true)
+    expect(isProShareApproveReply('אשמח לעדכון')).toBe(false)
+    expect(defaultProShareTemplateName()).toMatch(/^[a-z0-9_]+$/)
   })
 
   it('defines a one-variable desk alert, separate from the store follow-up', () => {

@@ -39,9 +39,13 @@ export function TicketShareWaButton({ ticketId }: { ticketId: string }) {
         const json = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(json.error || p('שיתוף נכשל'))
         setNotice(
-          json.dryRun
-            ? p('חבילת תקלה נשמרה לשיחת מקצוען במצב הדגמה')
-            : p('חבילת תקלה נשלחה'),
+          json.awaitingApproval
+            ? json.dryRun
+              ? p('נשלחה תבנית אישור למקצוען (הדגמה) — החבילה תישלח אחרי «אשר קבלה»')
+              : p('נשלחה תבנית אישור למקצוען — אחרי «אשר קבלה» יישלחו התקלה והתמונה')
+            : json.dryRun
+              ? p('חבילת תקלה נשמרה לשיחת מקצוען במצב הדגמה')
+              : p('חבילת תקלה נשלחה'),
         )
         setOpen(false)
         setPhone('')
@@ -80,7 +84,9 @@ export function TicketShareWaButton({ ticketId }: { ticketId: string }) {
         open={open}
         onOpenChange={setOpen}
         title={p('שתף תקלה בוואטסאפ')}
-        description={p('מספר חיצוני — חבילת תקלה ומדיה בשיחת תיאום, בלי נעילת מחיר.')}
+        description={p(
+          'מספר חיצוני — בלי נעילת מחיר. מחוץ לחלון 24ש׳ נשלחת תבנית «אשר קבלה», ואז אוטומטית תקלה + תמונה/סרטון.',
+        )}
       >
         <div className="grid gap-3">
           <Field label={p('טלפון')} htmlFor="share-wa-phone">

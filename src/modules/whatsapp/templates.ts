@@ -39,6 +39,21 @@ export const META_WA_TEMPLATES = {
       'נא להשיב להודעה זו להמשך הטיפול.',
     ].join('\n'),
   },
+  /**
+   * Cold outreach to a professional: open the 24h window, then deliver
+   * the held ticket pack (summary + photo/video) after they tap approve.
+   */
+  proShare: {
+    metaName: 'maintainos_pro_share',
+    language: 'he',
+    category: 'UTILITY' as const,
+    body: [
+      'שלום, צוות האחזקה של Optical Center.',
+      'כדי לקבל את תיאור התקלה והתמונה/סרטון — יש לאשר את ההודעה.',
+      'לחצו על הכפתור למטה.',
+    ].join('\n'),
+    quickReplies: ['אשר קבלה'] as const,
+  },
 } as const
 
 const [FOLLOWUP_WANT_UPDATE, FOLLOWUP_ALL_OK] =
@@ -95,6 +110,38 @@ export function defaultDeskAlertTemplateName(): string {
     process.env.WHATSAPP_DESK_TEMPLATE?.trim() ||
     META_WA_TEMPLATES.deskAlert.metaName
   )
+}
+
+/** Professional share-invite template (env WHATSAPP_PRO_SHARE_TEMPLATE overrides). */
+export function defaultProShareTemplateName(): string {
+  return (
+    process.env.WHATSAPP_PRO_SHARE_TEMPLATE?.trim() ||
+    META_WA_TEMPLATES.proShare.metaName
+  )
+}
+
+export function defaultProShareTemplateLang(): string {
+  return (
+    process.env.WHATSAPP_PRO_SHARE_TEMPLATE_LANG?.trim() ||
+    META_WA_TEMPLATES.proShare.language
+  )
+}
+
+const [PRO_SHARE_APPROVE] = META_WA_TEMPLATES.proShare.quickReplies
+
+function normalizeTemplateReply(text: string): string {
+  return text
+    .trim()
+    .replace(/[\u0591-\u05C7]/g, '')
+    .replace(/\s+/g, ' ')
+}
+
+/** Pro tapped «אשר קבלה» on maintainos_pro_share. */
+export function isProShareApproveReply(
+  text: string | null | undefined,
+): boolean {
+  if (!text) return false
+  return normalizeTemplateReply(text) === PRO_SHARE_APPROVE
 }
 
 /** Meta body parameters reject newlines and long runs of spaces. */

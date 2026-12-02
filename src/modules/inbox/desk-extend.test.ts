@@ -127,13 +127,15 @@ describe('desk extend: edit / external forward / voice', () => {
     })
     expect(result.engagementLocked).toBe(false)
     expect(result.dryRun).toBe(true)
-    expect(result.sends.length).toBeGreaterThan(0)
+    expect(result.awaitingApproval).toBe(true)
+    expect(result.sends.some((s) => s.kind === 'template')).toBe(true)
     expect(result.sessionWaId).toMatch(/^\d+$/)
 
     const session = memGetSession(result.sessionWaId)
     expect(session?.thread_kind).toBe('pro_coord')
     expect(session?.bot_mode).toBe('never')
     expect(session?.customer_name).toBe('טכנאי חיצוני')
+    expect(session?.draft_payload?.pending_share).toBeTruthy()
     expect(await lockedEngagementFor(opened.ticketId!)).toBeNull()
   })
 
