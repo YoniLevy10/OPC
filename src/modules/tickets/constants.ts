@@ -112,6 +112,7 @@ export const TICKET_EVENT_LABELS_HE: Record<string, string> = {
   store_rejected: 'החנות דיווחה שלא נפתר',
   partner_dispatched: 'שיגור לספק',
   lifecycle_nudge: 'תזכורת מחזור',
+  receipt_reminder: 'תזכורת קבלה לאיש מקצוע',
   resolve_override: 'סגירה ללא הוכחה (חריגה)',
   quality_hold_override: 'סגירה לפני תום החזקת איכות',
   repair_eta_set: 'עודכן מועד הגעה משוער',

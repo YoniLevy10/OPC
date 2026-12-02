@@ -33,6 +33,10 @@
       "schedule": "0 7 * * *"
     },
     {
+      "path": "/api/cron/receipt-reminders",
+      "schedule": "0 8 * * *"
+    },
+    {
       "path": "/api/cron/quality-hold-close",
       "schedule": "0 5 * * *"
     },

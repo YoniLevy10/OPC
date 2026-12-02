@@ -101,3 +101,27 @@ export function buildProPaymentSms(input: {
     .filter((line): line is string => Boolean(line && line.trim()))
     .join('\n')
 }
+
+/**
+ * Soft daily nudge (up to 3 days after close): ask for receipt again;
+ * no tracking whether it was sent — pro can ignore if already emailed.
+ */
+export function buildProReceiptReminderSms(input: {
+  storeName: string
+  storeCode: string
+  receiptEmail?: string
+  day?: number
+}): string {
+  const email = (input.receiptEmail || PRO_RECEIPT_EMAIL).trim()
+  const day =
+    typeof input.day === 'number' && input.day > 0 ? input.day : null
+
+  return [
+    `Optical Center · תזכורת קבלה${day ? ` (${day}/3)` : ''}`,
+    `חנות: ${input.storeName} (#${input.storeCode})`,
+    `יש לשלוח את הקבלה למייל: ${email}`,
+    'אם כבר שלחת — אפשר להתעלם מהודעה זו.',
+  ]
+    .filter((line): line is string => Boolean(line && line.trim()))
+    .join('\n')
+}

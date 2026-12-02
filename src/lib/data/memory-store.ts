@@ -41,6 +41,8 @@ export type MemTicket = {
   awaiting_store_confirm_since?: string | null
   /** OC-22: confirm reminder level 0–4. */
   confirm_reminder_level?: number
+  /** Soft receipt SMS nudges after close (0–3). */
+  receipt_reminder_level?: number
   /** WhatsApp AI intake summary (optional). */
   ai_summary: string | null
   /** Raw AI + rules audit payload (optional). */
@@ -1222,6 +1224,7 @@ export function memCreate(input: {
     store_confirmed_at: null,
     awaiting_store_confirm_since: null,
     confirm_reminder_level: 0,
+    receipt_reminder_level: 0,
     store_confirmed_by: null,
     ai_summary: input.ai_summary ?? null,
     ai_raw: input.ai_raw ?? null,
