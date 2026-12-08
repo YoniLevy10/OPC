@@ -137,7 +137,32 @@ export async function syncAriSheet(): Promise<AriSheetSyncResult> {
     }
   }
 
-  const bytes = await loadAriWorkbookBytes(source)
+  let bytes: Buffer
+  try {
+    bytes = await loadAriWorkbookBytes(source)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'source fetch failed'
+    logEvent('ari-sheet-sync', 'error', message, { source })
+    return {
+      ok: false,
+      dryRun,
+      skipped: true,
+      reason: message,
+      source:
+        source.kind === 'local'
+          ? `local:${source.path}`
+          : source.kind === 'drive'
+            ? `drive:${source.fileId}`
+            : 'url',
+      openRows: 0,
+      closedRows: 0,
+      created: 0,
+      updatedClosed: 0,
+      unchanged: 0,
+      missingStore: 0,
+      errors: [message],
+    }
+  }
   const parsed = await parseAriWorkbook(bytes)
   const errors: string[] = []
   let created = 0

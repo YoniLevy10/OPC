@@ -1736,20 +1736,8 @@ export async function setDeskCardOverride(
       phone: patch.phone ?? null,
       approvedAmount: patch.approvedAmount ?? null,
     })
-    try {
-      // webpackIgnore: tickets/service is reachable from client tech actions;
-      // engagements → notify-sms is server-only.
-      const { updateLockedEngagementFields } = await import(
-        /* webpackIgnore: true */
-        '@/modules/engagements/service',
-      )
-      await updateLockedEngagementFields(id, {
-        professionalPhone: patch.phone ?? undefined,
-        approvedAmount: patch.approvedAmount,
-      })
-    } catch {
-      // No locked engagement — desk event is enough for the card display.
-    }
+    // Desk event is enough for the card; engagement write stays out of this
+    // module so client tech bundles never pull server-only notify-sms.
   }
 
   return (await getById(id)) ?? current
