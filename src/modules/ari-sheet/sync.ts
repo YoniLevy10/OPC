@@ -45,6 +45,34 @@ async function findByExternalRef(
   return data as TicketRecord
 }
 
+function ticketInputFromRow(row: AriSheetRow) {
+  return {
+    storeCode: row.storeCode!,
+    description: row.notes
+      ? `${row.request}\n\nהערות: ${row.notes}`
+      : row.request,
+    title: row.request.slice(0, 120),
+    category: row.category,
+    priority: row.priority,
+    urgent: row.urgent,
+    source: 'web_fallback' as const,
+    reporterName: row.manager || undefined,
+    language: 'he',
+    externalRef: row.externalKey,
+    skipNotify: true,
+    aiSummary: `ייבוא מגיליון ארי · ${row.sheet}`,
+    aiRaw: {
+      import: 'ari-sheet-sync',
+      sheet: row.sheet,
+      row: row.row,
+      storeCode: row.storeCode,
+      reported: row.reported,
+      external_key: row.externalKey,
+      closed_in_sheet: row.closed,
+    },
+  }
+}
+
 async function upsertOpenRow(
   row: AriSheetRow,
   dryRun: boolean,
@@ -54,29 +82,7 @@ async function upsertOpenRow(
   if (existing) return 'unchanged'
   if (dryRun) return 'created'
   try {
-    await createTicket({
-      storeCode: row.storeCode,
-      description: row.notes
-        ? `${row.request}\n\nהערות: ${row.notes}`
-        : row.request,
-      title: row.request.slice(0, 120),
-      category: row.category,
-      priority: row.priority,
-      urgent: row.urgent,
-      source: 'web_fallback',
-      reporterName: row.manager || undefined,
-      language: 'he',
-      externalRef: row.externalKey,
-      aiSummary: `ייבוא מגיליון ארי · ${row.sheet}`,
-      aiRaw: {
-        import: 'ari-sheet-sync',
-        sheet: row.sheet,
-        row: row.row,
-        storeCode: row.storeCode,
-        reported: row.reported,
-        external_key: row.externalKey,
-      },
-    })
+    await createTicket(ticketInputFromRow(row))
     return 'created'
   } catch (err) {
     logEvent(
@@ -89,14 +95,30 @@ async function upsertOpenRow(
   }
 }
 
-async function closeIfOpen(
+async function upsertClosedRow(
   row: AriSheetRow,
   dryRun: boolean,
-): Promise<'updatedClosed' | 'unchanged' | 'error'> {
-  const existing = await findByExternalRef(row.externalKey)
-  if (!existing) return 'unchanged'
+): Promise<'created' | 'updatedClosed' | 'unchanged' | 'missing_store' | 'error'> {
+  if (!row.storeCode) return 'missing_store'
+  let existing = await findByExternalRef(row.externalKey)
+  let justCreated = false
+  if (!existing) {
+    if (dryRun) return 'created'
+    try {
+      existing = await createTicket(ticketInputFromRow(row))
+      justCreated = true
+    } catch (err) {
+      logEvent(
+        'ari-sheet-sync',
+        'error',
+        err instanceof Error ? err.message : 'create closed failed',
+        { externalKey: row.externalKey },
+      )
+      return 'error'
+    }
+  }
   if (['resolved', 'closed', 'cancelled'].includes(existing.status)) {
-    return 'unchanged'
+    return justCreated ? 'created' : 'unchanged'
   }
   if (dryRun) return 'updatedClosed'
   try {
@@ -105,7 +127,7 @@ async function closeIfOpen(
       actorRoles: ['global_maintenance'],
       overrideReason: 'נסגר לפי גיליון ארי (סנכרון)',
     })
-    return 'updatedClosed'
+    return justCreated ? 'created' : 'updatedClosed'
   } catch (err) {
     logEvent(
       'ari-sheet-sync',
@@ -179,9 +201,13 @@ export async function syncAriSheet(): Promise<AriSheetSyncResult> {
   }
 
   for (const row of parsed.closed) {
-    const result = await closeIfOpen(row, dryRun)
-    if (result === 'updatedClosed') updatedClosed++
+    const result = await upsertClosedRow(row, dryRun)
+    if (result === 'created') {
+      created++
+      updatedClosed++
+    } else if (result === 'updatedClosed') updatedClosed++
     else if (result === 'unchanged') unchanged++
+    else if (result === 'missing_store') missingStore++
     else errors.push(`close:${row.externalKey}`)
   }
 

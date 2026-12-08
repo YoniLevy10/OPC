@@ -146,6 +146,8 @@ export type CreateTicketInput = {
   urgent?: boolean
   /** External sync key (Ari sheet row). Unique when set. */
   externalRef?: string | null
+  /** Skip desk/WA notify (bulk import / sheet sync). */
+  skipNotify?: boolean
 }
 
 export function formatDisplayNumber(n: number | null | undefined) {
@@ -676,10 +678,12 @@ export async function createTicket(input: CreateTicketInput): Promise<TicketReco
     )
     await Promise.all(postInsert)
     const created = { ...(data as TicketRecord), display_number }
-    void notifyNewTicketCreated(created, {
-      storeCode: store.code ?? input.storeCode ?? null,
-      storeName: store.name ?? null,
-    })
+    if (!input.skipNotify) {
+      void notifyNewTicketCreated(created, {
+        storeCode: store.code ?? input.storeCode ?? null,
+        storeName: store.name ?? null,
+      })
+    }
     return created
   }
 
@@ -707,10 +711,12 @@ export async function createTicket(input: CreateTicketInput): Promise<TicketReco
       ...sla,
     }),
   )
-  void notifyNewTicketCreated(created, {
-    storeCode: store.code ?? input.storeCode ?? null,
-    storeName: store.name ?? null,
-  })
+  if (!input.skipNotify) {
+    void notifyNewTicketCreated(created, {
+      storeCode: store.code ?? input.storeCode ?? null,
+      storeName: store.name ?? null,
+    })
+  }
   return created
 }
 
