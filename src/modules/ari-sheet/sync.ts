@@ -31,6 +31,10 @@ function dryRunEnabled(): boolean {
   return process.env.ARI_SHEET_SYNC_DRY_RUN?.trim() === '1'
 }
 
+function normDesc(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 100)
+}
+
 async function findByExternalRef(
   externalRef: string,
 ): Promise<TicketRecord | null> {
@@ -43,6 +47,61 @@ async function findByExternalRef(
     .maybeSingle()
   if (error || !data) return null
   return data as TicketRecord
+}
+
+/** Legacy Ari imports had no external_ref — match by store + description. */
+async function findLegacyAriMatch(
+  row: AriSheetRow,
+): Promise<TicketRecord | null> {
+  if (!(await supabaseReady()) || !row.storeCode) return null
+  const supabase = createSystemClient('ari_sheet_sync')
+  const { data: store } = await supabase
+    .from('stores')
+    .select('id')
+    .eq('code', row.storeCode)
+    .maybeSingle()
+  if (!store?.id) return null
+  const needle = normDesc(row.request)
+  if (needle.length < 12) return null
+  const { data: rows } = await supabase
+    .from('tickets')
+    .select('*')
+    .eq('store_id', store.id)
+    .is('external_ref', null)
+    .order('created_at', { ascending: true })
+    .limit(80)
+  const hit = (rows ?? []).find((t) => {
+    const desc = normDesc(String((t as { description?: string }).description ?? ''))
+    return desc === needle || desc.startsWith(needle) || needle.startsWith(desc)
+  })
+  return (hit as TicketRecord) ?? null
+}
+
+async function linkExternalRef(
+  ticketId: string,
+  externalRef: string,
+): Promise<void> {
+  const supabase = createSystemClient('ari_sheet_sync')
+  await supabase
+    .from('tickets')
+    .update({
+      external_ref: externalRef,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', ticketId)
+}
+
+async function findExistingForRow(
+  row: AriSheetRow,
+): Promise<TicketRecord | null> {
+  const byRef = await findByExternalRef(row.externalKey)
+  if (byRef) return byRef
+  const legacy = await findLegacyAriMatch(row)
+  if (legacy) {
+    await linkExternalRef(legacy.id, row.externalKey)
+    return { ...legacy, external_ref: row.externalKey }
+  }
+  return null
 }
 
 function ticketInputFromRow(row: AriSheetRow) {
@@ -78,7 +137,7 @@ async function upsertOpenRow(
   dryRun: boolean,
 ): Promise<'created' | 'unchanged' | 'missing_store' | 'error'> {
   if (!row.storeCode) return 'missing_store'
-  const existing = await findByExternalRef(row.externalKey)
+  const existing = await findExistingForRow(row)
   if (existing) return 'unchanged'
   if (dryRun) return 'created'
   try {
@@ -100,7 +159,7 @@ async function upsertClosedRow(
   dryRun: boolean,
 ): Promise<'created' | 'updatedClosed' | 'unchanged' | 'missing_store' | 'error'> {
   if (!row.storeCode) return 'missing_store'
-  let existing = await findByExternalRef(row.externalKey)
+  let existing = await findExistingForRow(row)
   let justCreated = false
   if (!existing) {
     if (dryRun) return 'created'
