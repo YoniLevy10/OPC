@@ -324,3 +324,37 @@ export async function writeDriveTextFile(input: {
   if (!res.ok) throw writeDenied(res.status, json.error?.message ?? '')
   return json
 }
+
+const XLSX_MIME =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+/**
+ * Download a Drive file as bytes. Google Sheets are exported to xlsx.
+ * Requires service account or API key with access to the file.
+ */
+export async function downloadDriveBytes(fileId: string): Promise<Buffer> {
+  const id = assertDriveId(fileId)
+  const { headers, keyQuery } = await driveAuthQuery()
+  const metaRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=id,name,mimeType${keyQuery}`,
+    { headers },
+  )
+  const meta = (await metaRes.json()) as DriveListedFile & {
+    error?: { message?: string }
+  }
+  if (!metaRes.ok) {
+    throw new Error(meta.error?.message || 'לא ניתן לקרוא מטא־דאטה של קובץ דרייב')
+  }
+  const isSheet = meta.mimeType === 'application/vnd.google-apps.spreadsheet'
+  const url = isSheet
+    ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(XLSX_MIME)}${keyQuery}`
+    : `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media${keyQuery}`
+  const res = await fetch(url, { headers })
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '')
+    throw new Error(
+      `הורדת גיליון ארי נכשלה (${res.status}): ${errText.slice(0, 200)}`,
+    )
+  }
+  return Buffer.from(await res.arrayBuffer())
+}

@@ -221,10 +221,12 @@ export function buildAriHome(input: {
       code: sample.stores?.code?.trim() || '',
       categories: categories.map((item) => item.category),
     }
-    return { rank: worst, store }
+    return { rank: worst, openCount: tickets.length, store }
   })
 
+  // Busiest stores first (open ticket count), then severity, then name.
   ranked.sort((a, b) => {
+    if (a.openCount !== b.openCount) return b.openCount - a.openCount
     if (a.rank !== b.rank) return a.rank - b.rank
     return a.store.name.localeCompare(b.store.name, 'he')
   })
@@ -234,6 +236,7 @@ export function buildAriHome(input: {
     .filter((store) => !store.inactive && !seen.has(store.id))
     .map((store) => ({
       rank: 100,
+      openCount: 0,
       store: {
         id: store.id,
         name: store.name.trim() || phrase(locale, 'סניף'),

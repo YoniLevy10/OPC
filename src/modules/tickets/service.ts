@@ -84,6 +84,7 @@ export type TicketRecord = {
   updated_at: string
   ai_summary?: string | null
   ai_raw?: Record<string, unknown> | null
+  external_ref?: string | null
 }
 
 export type TicketMessage = {
@@ -141,6 +142,8 @@ export type CreateTicketInput = {
   aiRaw?: Record<string, unknown> | null
   /** Overrides the priority-derived דחוף flag. */
   urgent?: boolean
+  /** External sync key (Ari sheet row). Unique when set. */
+  externalRef?: string | null
 }
 
 export function formatDisplayNumber(n: number | null | undefined) {
@@ -630,6 +633,7 @@ export async function createTicket(input: CreateTicketInput): Promise<TicketReco
     }
     if (input.aiSummary != null) insertRow.ai_summary = input.aiSummary
     if (input.aiRaw != null) insertRow.ai_raw = input.aiRaw
+    if (input.externalRef != null) insertRow.external_ref = input.externalRef
 
     let { data, error } = await supabase
       .from('tickets')
@@ -637,11 +641,15 @@ export async function createTicket(input: CreateTicketInput): Promise<TicketReco
       .select('*')
       .single()
 
-    // Pre-migration environments: retry without AI columns
-    if (error && /urgent|ai_summary|ai_raw|column/i.test(error.message)) {
+    // Pre-migration environments: retry without AI / external_ref columns
+    if (
+      error &&
+      /urgent|ai_summary|ai_raw|external_ref|column/i.test(error.message)
+    ) {
       delete insertRow.urgent
       delete insertRow.ai_summary
       delete insertRow.ai_raw
+      delete insertRow.external_ref
       ;({ data, error } = await supabase
         .from('tickets')
         .insert(insertRow)
@@ -1507,6 +1515,238 @@ async function resolveStore(
     code: (data as { code?: string }).code ?? input.storeCode,
     name: (data as { name?: string | null }).name ?? null,
   }
+}
+
+/** HQ desk: rewrite open date and recompute SLA from that anchor. */
+export async function setTicketCreatedAt(
+  id: string,
+  createdAt: string | Date,
+  actorId?: string | null,
+): Promise<TicketRecord> {
+  const next = createdAt instanceof Date ? createdAt : new Date(createdAt)
+  if (Number.isNaN(next.getTime())) throw new Error('תאריך פתיחה לא תקין')
+  const iso = next.toISOString()
+  const { settings } = await getSettings()
+  const windows = windowsFromSettings(settings)
+
+  if (await supabaseReady()) {
+    const current = await getTicketForMutation(id)
+    if (!current) throw new Error('תקלה לא נמצאה')
+    const sla = recomputeSlaOnPriorityChange({
+      priority: current.priority as TicketPriority,
+      createdAt: iso,
+      windows,
+    })
+    const supabase = createSystemClient('tickets_service')
+    const { data, error } = await supabase
+      .from('tickets')
+      .update({
+        created_at: iso,
+        sla_respond_by: sla.sla_respond_by,
+        sla_resolve_by: sla.sla_resolve_by,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select('*')
+      .single()
+    if (error) throw new Error(error.message)
+    await appendEvent(id, 'hq_note', actorId ?? null, {
+      note: 'עודכן תאריך פתיחה מכרטיס התקלה',
+      from: current.created_at,
+      to: iso,
+    })
+    return data as TicketRecord
+  }
+
+  const current = memGet(id)
+  if (!current) throw new Error('תקלה לא נמצאה')
+  const from = current.created_at
+  const sla = recomputeSlaOnPriorityChange({
+    priority: current.priority as TicketPriority,
+    createdAt: iso,
+    windows,
+  })
+  current.created_at = iso
+  current.sla_respond_by = sla.sla_respond_by
+  current.sla_resolve_by = sla.sla_resolve_by
+  current.updated_at = new Date().toISOString()
+  current.events.push({
+    id: `${id}-ev-${current.events.length + 1}`,
+    ticket_id: id,
+    event_type: 'hq_note',
+    actor_id: actorId ?? null,
+    payload: { note: 'עודכן תאריך פתיחה מכרטיס התקלה', from, to: iso },
+    created_at: current.updated_at,
+  })
+  return memToRecord(current)
+}
+
+/** HQ desk: set / clear work-done timestamp (resolved_at). */
+export async function setTicketResolvedAt(
+  id: string,
+  resolvedAt: string | Date | null,
+  actorId?: string | null,
+): Promise<TicketRecord> {
+  let iso: string | null = null
+  if (resolvedAt != null && resolvedAt !== '') {
+    const next = resolvedAt instanceof Date ? resolvedAt : new Date(resolvedAt)
+    if (Number.isNaN(next.getTime())) throw new Error('תאריך ביצוע לא תקין')
+    iso = next.toISOString()
+  }
+
+  if (await supabaseReady()) {
+    const current = await getTicketForMutation(id)
+    if (!current) throw new Error('תקלה לא נמצאה')
+    const supabase = createSystemClient('tickets_service')
+    const { data, error } = await supabase
+      .from('tickets')
+      .update({
+        resolved_at: iso,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select('*')
+      .single()
+    if (error) throw new Error(error.message)
+    await appendEvent(id, 'hq_note', actorId ?? null, {
+      note: 'עודכן תאריך ביצוע מכרטיס התקלה',
+      from: current.resolved_at ?? null,
+      to: iso,
+    })
+    return data as TicketRecord
+  }
+
+  const current = memGet(id)
+  if (!current) throw new Error('תקלה לא נמצאה')
+  const from = current.resolved_at
+  current.resolved_at = iso
+  current.updated_at = new Date().toISOString()
+  current.events.push({
+    id: `${id}-ev-${current.events.length + 1}`,
+    ticket_id: id,
+    event_type: 'hq_note',
+    actor_id: actorId ?? null,
+    payload: { note: 'עודכן תאריך ביצוע מכרטיס התקלה', from, to: iso },
+    created_at: current.updated_at,
+  })
+  return memToRecord(current)
+}
+
+/** HQ desk: mark / clear store confirmation without WhatsApp flow. */
+export async function setTicketStoreConfirmed(
+  id: string,
+  confirmed: boolean,
+  actorId?: string | null,
+): Promise<TicketRecord> {
+  const now = new Date().toISOString()
+  if (await supabaseReady()) {
+    const current = await getTicketForMutation(id)
+    if (!current) throw new Error('תקלה לא נמצאה')
+    const supabase = createSystemClient('tickets_service')
+    const patch: Record<string, unknown> = {
+      store_confirmed_at: confirmed
+        ? (current as TicketRecord).store_confirmed_at || now
+        : null,
+      updated_at: now,
+    }
+    if (confirmed) patch.store_confirmed_by = 'ari_desk'
+    const { data, error } = await supabase
+      .from('tickets')
+      .update(patch)
+      .eq('id', id)
+      .select('*')
+      .single()
+    if (error) {
+      // Column may be missing on lean schemas — fail soft to memory if present.
+      const mem = memGet(id)
+      if (mem) {
+        mem.store_confirmed_at = confirmed ? mem.store_confirmed_at || now : null
+        mem.updated_at = now
+        return memToRecord(mem)
+      }
+      throw new Error(error.message)
+    }
+    await appendEvent(
+      id,
+      confirmed ? 'store_confirmed' : 'hq_note',
+      actorId ?? null,
+      confirmed
+        ? { by: 'ari_desk', source: 'ticket_card' }
+        : { note: 'בוטל אישור חנות מכרטיס התקלה' },
+    )
+    return data as TicketRecord
+  }
+
+  const current = memGet(id)
+  if (!current) throw new Error('תקלה לא נמצאה')
+  current.store_confirmed_at = confirmed ? current.store_confirmed_at || now : null
+  current.updated_at = now
+  current.events.push({
+    id: `${id}-ev-${current.events.length + 1}`,
+    ticket_id: id,
+    event_type: confirmed ? 'store_confirmed' : 'hq_note',
+    actor_id: actorId ?? null,
+    payload: confirmed
+      ? { by: 'ari_desk', source: 'ticket_card' }
+      : { note: 'בוטל אישור חנות מכרטיס התקלה' },
+    created_at: now,
+  })
+  return memToRecord(current)
+}
+
+/** HQ desk overrides for derived card fields (visits / close method / phone / price). */
+export async function setDeskCardOverride(
+  id: string,
+  patch: {
+    visits?: number
+    closeMethod?: 'open' | 'store' | 'ari_manual'
+    phone?: string | null
+    approvedAmount?: number | null
+  },
+  actorId?: string | null,
+): Promise<TicketRecord> {
+  const current =
+    (await getTicketForMutation(id).catch(() => null)) ??
+    (memGet(id) ? memToRecord(memGet(id)!) : null)
+  if (!current) throw new Error('תקלה לא נמצאה')
+
+  if (patch.visits != null) {
+    const visits = Math.max(0, Math.min(30, Math.floor(patch.visits)))
+    await appendEvent(id, 'desk_visit_count', actorId ?? null, { count: visits })
+  }
+  if (patch.closeMethod) {
+    await appendEvent(id, 'desk_close_method', actorId ?? null, {
+      method: patch.closeMethod,
+    })
+    if (patch.closeMethod === 'store') {
+      await setTicketStoreConfirmed(id, true, actorId)
+    } else if (patch.closeMethod === 'open') {
+      await setTicketStoreConfirmed(id, false, actorId)
+    } else if (patch.closeMethod === 'ari_manual') {
+      await appendEvent(id, 'ari_manual_close', actorId ?? null, {
+        source: 'ticket_card',
+      })
+    }
+  }
+  if (patch.phone !== undefined || patch.approvedAmount !== undefined) {
+    await appendEvent(id, 'desk_pro_fields', actorId ?? null, {
+      phone: patch.phone ?? null,
+      approvedAmount: patch.approvedAmount ?? null,
+    })
+    try {
+      const { updateLockedEngagementFields } = await import(
+        '@/modules/engagements/service'
+      )
+      await updateLockedEngagementFields(id, {
+        professionalPhone: patch.phone ?? undefined,
+        approvedAmount: patch.approvedAmount,
+      })
+    } catch {
+      // No locked engagement — desk event is enough for the card display.
+    }
+  }
+
+  return (await getById(id)) ?? current
 }
 
 export { TICKET_STATUSES }

@@ -105,7 +105,7 @@ describe('buildAriHome', () => {
     )
   })
 
-  it('sorts a breached store ahead of routine work and lists every store', () => {
+  it('sorts stores by open ticket count descending, then severity', () => {
     const openTickets = [
       ticket({
         id: 'late',
@@ -115,6 +115,13 @@ describe('buildAriHome', () => {
         sla_respond_by: '2026-08-16T08:00:00.000Z',
         stores: { code: '6099', name: 'באיחור' },
       }),
+      ...Array.from({ length: 3 }, (_, index) =>
+        ticket({
+          id: `busy-${index}`,
+          store_id: 'busy-store',
+          stores: { code: '6088', name: 'עמוס' },
+        }),
+      ),
       ...Array.from({ length: 9 }, (_, index) =>
         ticket({
           id: `calm-${index}`,
@@ -132,13 +139,18 @@ describe('buildAriHome', () => {
       allStores: [
         { id: 'quiet-1', name: 'שקט לגמרי', code: '6999' },
         { id: 'late-store', name: 'באיחור', code: '6099' },
+        { id: 'busy-store', name: 'עמוס', code: '6088' },
       ],
     })
 
-    expect(home.stores[0]?.name).toBe('באיחור')
-    expect(home.stores[0]?.categories[0]?.urgent).toBe(true)
-    expect(home.stores[0]?.categories[0]?.advice).toMatch(/אישור/)
-    expect(home.stores).toHaveLength(11) // 10 with open faults + 1 quiet
+    expect(home.stores[0]?.name).toBe('עמוס')
+    expect(
+      home.stores[0]?.categories.reduce((n, c) => n + c.rows.length, 0),
+    ).toBe(3)
+    expect(home.stores[1]?.name).toBe('באיחור')
+    expect(home.stores[1]?.categories[0]?.urgent).toBe(true)
+    expect(home.stores[1]?.categories[0]?.advice).toMatch(/אישור/)
+    expect(home.stores).toHaveLength(12) // 11 with open faults + 1 quiet
     expect(home.stores.some((store) => store.name === 'שקט לגמרי')).toBe(true)
     expect(home.moreStores).toBe(0)
   })
