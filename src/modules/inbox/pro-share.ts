@@ -161,6 +161,7 @@ export async function holdProSharePack(input: {
   storeId?: string | null
   storeCode?: string | null
   displayName?: string | null
+  linkedProfessionalId?: string | null
   pack: PendingSharePack
 }): Promise<void> {
   const waId = normalizePhoneDigits(input.waId) || input.waId
@@ -169,6 +170,8 @@ export async function holdProSharePack(input: {
   const existing = memListSessions().find((s) => phonesMatch(s.wa_id, waId))
   const base = existing ? memGetSession(existing.wa_id) : null
   const draft = mergePendingShare(base?.draft_payload ?? null, input.pack)
+  const linkedProfessionalId =
+    input.linkedProfessionalId ?? base?.linked_professional_id ?? null
 
   memUpsertSession({
     wa_id: waId,
@@ -184,7 +187,7 @@ export async function holdProSharePack(input: {
     human_takeover_until: pauseUntil,
     thread_kind: 'pro_coord',
     bot_mode: 'never',
-    linked_professional_id: base?.linked_professional_id ?? null,
+    linked_professional_id: linkedProfessionalId,
     linked_ticket_id: input.pack.ticketId,
     draft_payload: draft,
     last_inbound: base?.last_inbound ?? null,
@@ -210,6 +213,7 @@ export async function holdProSharePack(input: {
     human_takeover_until: pauseUntil,
     thread_kind: 'pro_coord',
     bot_mode: 'never',
+    linked_professional_id: linkedProfessionalId,
     linked_ticket_id: input.pack.ticketId,
     active_ticket_id: input.pack.ticketId,
     store_id: input.storeId ?? null,

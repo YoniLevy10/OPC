@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
 function mapsHref(location: string | null, storeName: string): string | null {
   const q = (location || storeName).trim()
   if (!q) return null
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`Optical Center ${q}`)}`
+  return `https://waze.com/ul?q=${encodeURIComponent(`Optical Center ${q}`)}&navigate=yes`
 }
 
 export default async function ProPortalPage({
@@ -125,10 +125,10 @@ export default async function ProPortalPage({
 
       <Panel>
         <p className="t-section text-ink">תנאי תשלום</p>
-        <p className="t-body mt-1 text-ink-2">
+        <p className="t-body mt-1 text-ink">
           לאחר אישור סיום העבודה — העברה בנקאית בתוך 10 ימים. שלחו קבלה ל־
           <a
-            className="text-accent underline"
+            className="font-semibold text-ink underline underline-offset-2"
             dir="ltr"
             href="mailto:harry.bendriem@optical-center.com"
           >

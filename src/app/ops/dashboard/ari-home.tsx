@@ -112,18 +112,6 @@ function StoreFolder({
             >
               <div className="flex items-center gap-3 px-4 py-2">
                 <h4 className="t-caption text-ink-3">{category.label}</h4>
-                {category.urgent ? (
-                  <Button asChild variant="primary" size="sm" className="shrink-0">
-                    <Link href={category.actionHref}>{category.actionLabel}</Link>
-                  </Button>
-                ) : (
-                  <Link
-                    href={category.actionHref}
-                    className="t-meta shrink-0 text-ink"
-                  >
-                    {category.actionLabel}
-                  </Link>
-                )}
               </div>
               <ul className="divide-y divide-border">
                 {category.rows.map((row) => {

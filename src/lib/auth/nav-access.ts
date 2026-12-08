@@ -22,12 +22,15 @@ function isProductionRuntime(): boolean {
 }
 
 /**
- * Internal desk archive — routes stay reachable by URL, never in product nav:
- * - /ops/pilot (כמה נחסך)
- * - /ops/alerts (מה דורש פעולה — decisions live on home)
- * - /ops/approvals
- * - /ops/assets
- * - /ops/vendors
+ * Product nav tools (filtered by canAccess*).
+ *
+ * Internal archive — reachable by URL only, never in product nav:
+ * - /ops/pilot · /ops/alerts · /ops/approvals · /ops/assets · /ops/vendors
+ *
+ * In More (app-shell TOOL_GROUPS) when access allows:
+ * - professionals · documents · reports · activity · users · settings
+ *
+ * Also archived from product nav (URL only): /ops/tasks
  */
 export const ALL_NAV_TOOLS: NavTool[] = [
   { id: 'alerts', href: '/ops/alerts', label: 'מה דורש פעולה' },
@@ -101,9 +104,9 @@ export function canAccessLab(actor: Actor | null): boolean {
   return canAccessSimulator(actor)
 }
 
-export function canAccessTasks(actor: Actor | null): boolean {
-  if (!actor) return true
-  return hasHq(actor)
+/** Internal archive — URL only; not in product nav. */
+export function canAccessTasks(_actor: Actor | null): boolean {
+  return false
 }
 
 export function canAccessInbox(actor: Actor | null): boolean {

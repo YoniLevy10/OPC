@@ -44,6 +44,9 @@ export default defineConfig({
       // Keep pro-portal HMAC aligned with e2e/helpers/pro-token.ts default
       // (next start would otherwise pick CRON_SECRET / service role from .env).
       PRO_PORTAL_SECRET: 'dev-pro-portal-secret',
+      // Pin demo WA line so .env.local Meta phone_number_id does not miss memory IL.
+      WHATSAPP_PHONE_NUMBER_ID: 'wa_phone_il_demo',
+      NEXT_PUBLIC_WA_PHONE_NUMBER_ID: 'wa_phone_il_demo',
       PORT: String(PORT),
       NEXT_DIST_DIR: process.env.NEXT_DIST_DIR || '.next',
     },

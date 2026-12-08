@@ -2755,6 +2755,42 @@ const CURATED_PHRASES: Record<string, { en: string; fr: string }> = {
   'דורשות תשומת לב': { en: 'Need attention', fr: 'Demandent attention' },
   תקועות: { en: 'Stuck', fr: 'Bloquées' },
 
+  /* Share-to-pro / inbox — approval template + book helpers */
+  שתף: { en: 'Share', fr: 'Partager' },
+  'טעינת הצעות נכשלה': {
+    en: 'Failed to load suggestions',
+    fr: 'Échec du chargement des suggestions',
+  },
+  'טוען הצעות…': {
+    en: 'Loading suggestions…',
+    fr: 'Chargement des suggestions…',
+  },
+  'נשלחה תבנית אישור למקצוען (הדגמה) — החבילה תישלח אחרי «אשר קבלה»': {
+    en: 'Approval template sent to the pro (demo) — the pack will send after “Confirm receipt”',
+    fr: 'Modèle d’accusé envoyé au pro (démo) — le dossier partira après « Confirmer réception »',
+  },
+  'נשלחה תבנית אישור למקצוען — אחרי «אשר קבלה» יישלחו התקלה והתמונה': {
+    en: 'Approval template sent to the pro — after “Confirm receipt” the fault and photo will send',
+    fr: 'Modèle d’accusé envoyé au pro — après « Confirmer réception », la panne et la photo partiront',
+  },
+  'ספר קשרים או מספר חיצוני — תיפתח שיחת תיאום. מחוץ לחלון 24ש׳ נשלחת תבנית «אשר קבלה», ואז אוטומטית תקלה + תמונה/סרטון.':
+    {
+      en: 'Contact book or external number — opens a coordination chat. Outside the 24h window we send a “Confirm receipt” template, then automatically the fault + photo/video.',
+      fr: 'Carnet ou numéro externe — ouvre un chat de coordination. Hors fenêtre 24 h, envoi d’un modèle « Confirmer réception », puis automatiquement la panne + photo/vidéo.',
+    },
+  'בחירה מהספר נועלת שיבוץ ומחיר כשיש הצעת מחיר — כמו בתיבת WhatsApp.': {
+    en: 'Picking from the book locks assignment and price when a quote exists — same as WhatsApp inbox.',
+    fr: 'Choisir dans le carnet verrouille l’affectation et le prix s’il y a un devis — comme dans la boîte WhatsApp.',
+  },
+  'שליחת תבנית האישור לאיש המקצוע נכשלה': {
+    en: 'Sending the approval template to the professional failed',
+    fr: 'Échec de l’envoi du modèle d’accusé au professionnel',
+  },
+  'שליחת תבנית האישור לאיש המקצוע נכשלה. בדקו ש־maintainos_pro_share מאושרת ב-Meta.':
+    {
+      en: 'Sending the approval template to the professional failed. Check that maintainos_pro_share is approved in Meta.',
+      fr: 'Échec de l’envoi du modèle d’accusé au professionnel. Vérifiez que maintainos_pro_share est approuvé dans Meta.',
+    },
 }
 
 /** Generated gaps first; curated wins on overlap (no duplicate-literal TS errors). */

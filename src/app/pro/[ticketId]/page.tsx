@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
 function mapsHref(location: string | null, storeName: string): string | null {
   const q = (location || storeName).trim()
   if (!q) return null
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`Optical Center ${q}`)}`
+  return `https://waze.com/ul?q=${encodeURIComponent(`Optical Center ${q}`)}&navigate=yes`
 }
 
 export default async function ProTicketPage({
@@ -77,7 +77,7 @@ export default async function ProTicketPage({
             {job.managerPhone ? (
               <a
                 href={`tel:${tel}`}
-                className="text-accent underline"
+                className="font-semibold text-ink underline underline-offset-2"
                 dir="ltr"
               >
                 {formatIsraeliPhoneDisplay(job.managerPhone)}
@@ -117,12 +117,12 @@ export default async function ProTicketPage({
 
       <Panel elevated>
         <p className="t-section text-ink">תנאי תשלום</p>
-        <ul className="mt-2 list-disc space-y-1 pe-5 t-body text-ink-2">
+        <ul className="mt-2 list-disc space-y-1 pe-5 t-body text-ink">
           <li>לאחר אישור סיום העבודה בחנות — התשלום בהעברה בנקאית בתוך 10 ימים.</li>
           <li>
             יש לשלוח קבלה למייל{' '}
             <a
-              className="text-accent underline"
+              className="font-semibold text-ink underline underline-offset-2"
               dir="ltr"
               href="mailto:harry.bendriem@optical-center.com"
             >

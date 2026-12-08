@@ -169,7 +169,11 @@ export function memResolveCountryByPhoneNumberId(phoneNumberId: string | null): 
       whatsapp_access_token: null,
     }
   }
-  if (id === MEM_WA_PHONE_IL || id === process.env.NEXT_PUBLIC_WA_PHONE_NUMBER_ID) {
+  if (
+    id === MEM_WA_PHONE_IL ||
+    id === process.env.NEXT_PUBLIC_WA_PHONE_NUMBER_ID ||
+    id === process.env.WHATSAPP_PHONE_NUMBER_ID
+  ) {
     return {
       id: MEM_COUNTRY_ID,
       organization_id: MEM_ORG_ID,

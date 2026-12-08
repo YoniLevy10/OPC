@@ -53,9 +53,9 @@ test.describe('Golden Path — WhatsApp → HQ → Tech → Resolve', () => {
       await page.goto(`/ops/tickets/${ticketId}`, { waitUntil: 'load' })
     }
     await expect(page.getByRole('main').getByText(/מזגן הראשי/).first()).toBeVisible()
-    // PhoneFold title is md:hidden — assert the open desktop timeline body.
+    // Detail story lives in a collapsed fold; assert always-visible actions instead.
     await expect(
-      page.getByRole('main').getByText(/נפתחה על ידי/).first(),
+      page.getByRole('main').getByRole('button', { name: /שתף בוואטסאפ/ }).first(),
     ).toBeVisible()
 
     const assign = await patchTicket(request, ticketId, {

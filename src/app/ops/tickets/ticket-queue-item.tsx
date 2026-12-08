@@ -15,7 +15,6 @@ import {
   plainStatus,
   plainWorkDoneAt,
 } from '@/components/ops/plain-labels'
-import { ticketDecision } from '@/modules/decisions/queue'
 import { ticketIsUrgent } from '@/modules/tickets/urgent'
 import type { QueueTicket } from '@/modules/tickets/queue'
 import { useVisitSelection } from './visit-selection-context'
@@ -47,18 +46,13 @@ export function TicketQueueItem({
   const openedAt = plainCalendarDate(ticket.created_at, locale)
   const workDone = plainWorkDoneAt(ticket, locale)
   const selected = visitSelection?.selected.has(ticket.id) ?? false
-  const decision = ticketDecision(ticket, new Date(), locale)
-  const actionLabel = decision?.action || p('לטפל')
   const engaged = ticket.status === 'engaged'
-  const needsApproval =
-    ticketIsUrgent(ticket) && !engaged
+  const urgentOpen = ticketIsUrgent(ticket) && !engaged
   const title = ticket.title || ticket.description
   const href = `/ops/tickets/${ticket.id}`
   const statusText = engaged
     ? p('נשלח איש מקצוע לתיקון')
-    : needsApproval
-      ? p('דורשת אישור')
-      : plainStatus(ticket.status, locale)
+    : plainStatus(ticket.status, locale)
 
   if (!open) {
     return (
@@ -154,7 +148,7 @@ export function TicketQueueItem({
             </span>
             <span
               className={cn(
-                engaged || needsApproval
+                engaged || urgentOpen
                   ? 'font-semibold text-[var(--tenant)]'
                   : 'text-ink-2',
               )}
@@ -176,11 +170,7 @@ export function TicketQueueItem({
         </Link>
 
         <div className="flex shrink-0 items-center gap-1.5 self-center">
-          {needsApproval ? (
-            <Button asChild variant="primary" size="sm">
-              <Link href={href}>{actionLabel}</Link>
-            </Button>
-          ) : engaged ? (
+          {engaged ? (
             <Button asChild variant="secondary" size="sm">
               <Link href={href}>{p('פרטים')}</Link>
             </Button>
@@ -209,7 +199,7 @@ export function TicketQueueItem({
             href={href}
             className="flex flex-1 items-center justify-center bg-[var(--tenant)] px-2 text-center text-sm font-medium text-white"
           >
-            {needsApproval ? actionLabel : p('לטפל')}
+            {p('פרטים')}
           </Link>
           <Link
             href={`${href}#ticket-actions`}

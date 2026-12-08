@@ -2,21 +2,11 @@ import type { Actor } from '@/lib/auth/types'
 import { AuthError, actorHasHqAccess } from '@/lib/auth/types'
 import {
   MEM_COUNTRY_ID,
-  memAddInboxMessage,
   memGet,
   memListProfessionals,
-  memListSessions,
-  memUpsertSession,
   supabaseReady,
 } from '@/lib/data/memory-store'
 import { normalizePhoneDigits } from '@/lib/phone'
-import { phonesMatch } from '@/modules/whatsapp/classify'
-import { humanPauseUntilIso } from '@/modules/whatsapp/human-pause'
-import {
-  sendWhatsAppMedia,
-  sendWhatsAppText,
-  type OutboundMediaKind,
-} from '@/modules/whatsapp/send'
 import { getProfessional } from '@/modules/professionals/service'
 import { getById } from '@/modules/tickets/service'
 import {
@@ -26,6 +16,15 @@ import {
 import { lockEngagement } from '@/modules/engagements/service'
 import { logEvent } from '@/lib/logging'
 import { canAccessInboxSession } from './authorization'
+import {
+  careWindowOpenForWaId,
+  holdProSharePack,
+  sendProShareInviteTemplate,
+  sendProSharePackLive,
+  type PendingShareMedia,
+  type PendingSharePack,
+} from './pro-share'
+import type { OutboundMediaKind } from '@/modules/whatsapp/send'
 
 export type ForwardTicketPackResult = {
   sessionWaId: string
@@ -35,6 +34,8 @@ export type ForwardTicketPackResult = {
   summaryPreview: string
   engagementId: string | null
   engagementLocked: boolean
+  /** True when Meta care window was closed — template sent, pack held. */
+  awaitingApproval: boolean
 }
 
 function mediaKindFromEvidence(
@@ -45,9 +46,40 @@ function mediaKindFromEvidence(
   return 'image'
 }
 
+async function tryLockEngagement(input: {
+  actor: Actor
+  ticketId: string
+  professionalId: string
+  professionalName: string
+  professionalPhone: string
+  trade: string | null
+  category: string | null
+}): Promise<{ engagementId: string | null; engagementLocked: boolean }> {
+  try {
+    const engagement = await lockEngagement({
+      ticketId: input.ticketId,
+      professionalId: input.professionalId,
+      professionalName: input.professionalName,
+      professionalPhone: input.professionalPhone,
+      approvedBy: input.actor.id,
+      approvedAmount: 0,
+      scope: input.trade ?? input.category,
+    })
+    return { engagementId: engagement.id, engagementLocked: true }
+  } catch (err) {
+    logEvent('inbox:forward_pro', 'warn', 'engagement_lock_skipped', {
+      ticketId: input.ticketId,
+      professionalId: input.professionalId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return { engagementId: null, engagementLocked: false }
+  }
+}
+
 /**
- * Ari shares a ticket pack (summary + media) with a Midrag professional
- * on a pro_coord thread. Default dry-run (no live Graph).
+ * Ari shares a ticket pack (summary + media) with a book professional
+ * on a pro_coord thread. Outside the 24h window: template + hold until «אשר קבלה».
+ * Locks engagement when possible. Default dry-run unless MEDIA_LIVE=1.
  */
 export async function forwardTicketPackToProfessional(input: {
   actor: Actor
@@ -90,43 +122,6 @@ export async function forwardTicketPackToProfessional(input: {
     input.forceDryRun !== false &&
     process.env.MAINTAINOS_WA_OUTBOUND_MEDIA_LIVE !== '1'
 
-  const pauseUntil = humanPauseUntilIso()
-  const existing = memListSessions().find((s) => phonesMatch(s.wa_id, waId))
-  let created = false
-  if (!existing) {
-    memUpsertSession({
-      wa_id: waId,
-      country_id: ticket.country_id || MEM_COUNTRY_ID,
-      store_id: ticket.store_id,
-      store_code: ticket.stores?.code ?? null,
-      customer_name: memPro.full_name,
-      state: 'done',
-      pending_description: null,
-      human_takeover: true,
-      human_takeover_until: pauseUntil,
-      thread_kind: 'pro_coord',
-      bot_mode: 'never',
-      linked_professional_id: memPro.id,
-      linked_ticket_id: ticket.id,
-      last_inbound: null,
-    })
-    created = true
-  } else {
-    memUpsertSession({
-      ...existing,
-      store_id: ticket.store_id,
-      store_code: ticket.stores?.code ?? existing.store_code,
-      customer_name: memPro.full_name,
-      human_takeover: true,
-      human_takeover_until: pauseUntil,
-      thread_kind: 'pro_coord',
-      bot_mode: 'never',
-      linked_professional_id: memPro.id,
-      linked_ticket_id: ticket.id,
-      pending_description: existing.pending_description,
-    })
-  }
-
   const storeLabel =
     ticket.stores?.name ||
     ticket.stores?.code ||
@@ -141,88 +136,116 @@ export async function forwardTicketPackToProfessional(input: {
     .filter(Boolean)
     .join('\n')
 
-  const sends: ForwardTicketPackResult['sends'] = []
-
-  const textSend = await sendWhatsAppText({
-    toWaId: waId,
-    text: summary,
-    forceDryRun,
-    purpose: 'ops_reply',
-  })
-  sends.push({
-    kind: 'text',
-    ok: textSend.ok,
-    dryRun: Boolean(textSend.dryRun),
-  })
-  memAddInboxMessage({
-    wa_id: waId,
-    direction: 'outbound',
-    body: summary,
-    ticket_id: ticket.id,
-  })
-
   const attachments = await fetchTicketAttachments(ticket.id)
   const memTicket = memGet(ticket.id)
-  const evidence = mergeEvidence(attachments, memTicket?.messages ?? ticket.messages ?? [])
-
+  const evidence = mergeEvidence(
+    attachments,
+    memTicket?.messages ?? ticket.messages ?? [],
+  )
+  const media: PendingShareMedia[] = []
   for (const item of evidence.slice(0, 8)) {
     const kind = mediaKindFromEvidence(item.kind)
     if (!kind) continue
-    const mediaSend = await sendWhatsAppMedia({
-      toWaId: waId,
+    media.push({
       kind,
-      link: item.url,
+      url: item.url,
       caption: `מדיה לתקלה ${ticket.display_number || ''}`.trim(),
-      forceDryRun,
-      purpose: 'ops_reply',
-    })
-    sends.push({
-      kind,
-      ok: mediaSend.ok,
-      dryRun: Boolean(mediaSend.dryRun),
-    })
-    memAddInboxMessage({
-      wa_id: waId,
-      direction: 'outbound',
-      body: `מדיה (${kind})`,
-      ticket_id: ticket.id,
-      media_url: item.url,
-      media_kind: kind,
     })
   }
 
-  let engagementId: string | null = null
-  let engagementLocked = false
-  try {
-    const engagement = await lockEngagement({
+  const pack: PendingSharePack = {
+    ticketId: ticket.id,
+    summary,
+    media,
+    heldAt: new Date().toISOString(),
+  }
+
+  await holdProSharePack({
+    waId,
+    countryId: ticket.country_id || MEM_COUNTRY_ID,
+    storeId: ticket.store_id,
+    storeCode: ticket.stores?.code ?? null,
+    displayName: memPro.full_name,
+    linkedProfessionalId: memPro.id,
+    pack,
+  })
+
+  const lock = await tryLockEngagement({
+    actor: input.actor,
+    ticketId: ticket.id,
+    professionalId: memPro.id,
+    professionalName: memPro.full_name,
+    professionalPhone: memPro.phone || waId,
+    trade: memPro.trade ?? null,
+    category: ticket.category ?? null,
+  })
+
+  const windowOpen = await careWindowOpenForWaId(waId)
+
+  if (!windowOpen) {
+    const invite = await sendProShareInviteTemplate({
+      waId,
       ticketId: ticket.id,
-      professionalId: memPro.id,
-      professionalName: memPro.full_name,
-      professionalPhone: memPro.phone || waId,
-      approvedBy: input.actor.id,
-      approvedAmount: 0,
-      scope: memPro.trade ?? ticket.category ?? null,
+      forceDryRun,
     })
-    engagementId = engagement.id
-    engagementLocked = true
-  } catch (err) {
-    // Already locked / wrong status — still deliver the WA pack to the pro.
-    logEvent('inbox:forward_pro', 'warn', 'engagement_lock_skipped', {
+    if (!invite.ok && !invite.dryRun) {
+      throw new Error(
+        invite.error ||
+          'שליחת תבנית האישור לאיש המקצוע נכשלה. בדקו ש־maintainos_pro_share מאושרת ב-Meta.',
+      )
+    }
+    void supabaseReady
+    return {
+      sessionWaId: waId,
+      created: true,
+      dryRun: forceDryRun || invite.dryRun,
+      sends: [{ kind: 'template', ok: invite.ok, dryRun: invite.dryRun }],
+      summaryPreview: summary,
+      engagementId: lock.engagementId,
+      engagementLocked: lock.engagementLocked,
+      awaitingApproval: true,
+    }
+  }
+
+  const live = await sendProSharePackLive({
+    waId,
+    pack,
+    forceDryRun,
+  })
+
+  if (!live.ok && !live.dryRun) {
+    const invite = await sendProShareInviteTemplate({
+      waId,
       ticketId: ticket.id,
-      professionalId: memPro.id,
-      error: err instanceof Error ? err.message : String(err),
+      forceDryRun,
     })
+    if (!invite.ok && !invite.dryRun) {
+      throw new Error(
+        invite.error || 'שליחת תבנית האישור לאיש המקצוע נכשלה',
+      )
+    }
+    return {
+      sessionWaId: waId,
+      created: false,
+      dryRun: forceDryRun || invite.dryRun,
+      sends: [{ kind: 'template', ok: invite.ok, dryRun: invite.dryRun }],
+      summaryPreview: summary,
+      engagementId: lock.engagementId,
+      engagementLocked: lock.engagementLocked,
+      awaitingApproval: true,
+    }
   }
 
   void supabaseReady
 
   return {
     sessionWaId: waId,
-    created,
-    dryRun: forceDryRun || sends.every((s) => s.dryRun),
-    sends,
+    created: false,
+    dryRun: forceDryRun || live.dryRun,
+    sends: live.sends,
     summaryPreview: summary,
-    engagementId,
-    engagementLocked,
+    engagementId: lock.engagementId,
+    engagementLocked: lock.engagementLocked,
+    awaitingApproval: false,
   }
 }

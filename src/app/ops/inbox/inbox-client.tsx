@@ -211,7 +211,8 @@ function safeClientError(
   ) {
     return p(fallback)
   }
-  return msg
+  const localized = p(msg)
+  return localized !== msg ? localized : msg
 }
 
 
@@ -522,6 +523,7 @@ export function InboxClient() {
   async function afterForwardSuccess(json: {
     dryRun?: boolean
     engagementLocked?: boolean
+    awaitingApproval?: boolean
     sessionWaId?: string
   }) {
     setForwardOpen(false)
@@ -531,7 +533,17 @@ export function InboxClient() {
     setExternalName('')
     setThreadFilter('pros')
     const parts: string[] = []
-    if (json.dryRun) {
+    if (json.awaitingApproval) {
+      parts.push(
+        json.dryRun
+          ? p(
+              'נשלחה תבנית אישור למקצוען (הדגמה) — החבילה תישלח אחרי «אשר קבלה»',
+            )
+          : p(
+              'נשלחה תבנית אישור למקצוען — אחרי «אשר קבלה» יישלחו התקלה והתמונה',
+            ),
+      )
+    } else if (json.dryRun) {
       parts.push(
         p('חבילת תקלה נשמרה לשיחת מקצוען במצב הדגמה (ללא שליחה חיה)'),
       )
@@ -1456,7 +1468,7 @@ export function InboxClient() {
         }}
         title={p('שתף תקלה עם מקצוען')}
         description={p(
-          'ספר קשרים או מספר חיצוני — תיפתח שיחת תיאום (מצב הדגמה כברירת מחדל).',
+          'ספר קשרים או מספר חיצוני — תיפתח שיחת תיאום. מחוץ לחלון 24ש׳ נשלחת תבנית «אשר קבלה», ואז אוטומטית תקלה + תמונה/סרטון.',
         )}
       >
         <div className="space-y-3">
