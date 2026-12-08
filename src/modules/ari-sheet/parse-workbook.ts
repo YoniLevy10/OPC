@@ -149,7 +149,9 @@ export async function parseAriWorkbook(
       const notes = cols[6] || ''
       const end = cols[7] || ''
       const urgent = /דחוף/.test(`${cols[4] || ''} ${cols[5] || ''}`)
-      let [category, priority] = classify(request)
+      const classified = classify(request)
+      const category = classified[0]
+      let priority = classified[1]
       if (urgent && (priority === 'medium' || priority === 'low')) {
         priority = 'high'
       }
