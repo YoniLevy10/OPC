@@ -64,7 +64,7 @@ async function upsertOpenRow(
       priority: row.priority,
       urgent: row.urgent,
       source: 'web_fallback',
-      reporterName: row.manager || null,
+      reporterName: row.manager || undefined,
       language: 'he',
       externalRef: row.externalKey,
       aiSummary: `ייבוא מגיליון ארי · ${row.sheet}`,

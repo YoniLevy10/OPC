@@ -80,6 +80,8 @@ export type TicketRecord = {
   /** B04 — estimated repair / arrival time (ISO). */
   repair_eta_at?: string | null
   store_confirmed_at?: string | null
+  /** When locked fixing pro confirmed they emailed the receipt to Ari. */
+  receipt_confirmed_at?: string | null
   created_at: string
   updated_at: string
   ai_summary?: string | null
@@ -180,6 +182,7 @@ function memToRecord(t: MemTicket): TicketRecord {
     quality_hold_started_at: t.quality_hold_started_at ?? null,
     repair_eta_at: t.repair_eta_at ?? null,
     store_confirmed_at: t.store_confirmed_at ?? null,
+    receipt_confirmed_at: t.receipt_confirmed_at ?? null,
     created_at: t.created_at,
     updated_at: t.updated_at,
     ai_summary: t.ai_summary ?? null,
@@ -1734,8 +1737,11 @@ export async function setDeskCardOverride(
       approvedAmount: patch.approvedAmount ?? null,
     })
     try {
+      // webpackIgnore: tickets/service is reachable from client tech actions;
+      // engagements → notify-sms is server-only.
       const { updateLockedEngagementFields } = await import(
-        '@/modules/engagements/service'
+        /* webpackIgnore: true */
+        '@/modules/engagements/service',
       )
       await updateLockedEngagementFields(id, {
         professionalPhone: patch.phone ?? undefined,

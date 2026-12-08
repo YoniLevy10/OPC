@@ -4,8 +4,14 @@
 
 ## מקור הקובץ
 
-ארי שולח/מנהל קובץ Excel רב־לשוניות («טבלת מעקב תחזוקה בחנויות»).  
-לסנכרון שוטף יש להעלות את הקובץ (או להמיר ל־Google Sheets) לדרייב ולשתף עם חשבון השירות של המערכת.
+ארי מנהל קובץ Excel רב־לשוניות («טבלת מעקב תחזוקה בחנויות») — לרוב **xlsx בדרייב** שנפתח ב־Sheets (לא native Google Sheet).
+
+קישור נוכחי:
+https://docs.google.com/spreadsheets/d/1GdjgGosyEI3QNQjQtKjy25Zc6ZsZNqMF/edit
+
+`ARI_FAULTS_DRIVE_FILE_ID=1GdjgGosyEI3QNQjQtKjy25Zc6ZsZNqMF`
+
+שתפו את הקובץ לקריאה עם `GOOGLE_SERVICE_ACCOUNT_EMAIL` (או הגדירו `ARI_FAULTS_XLSX_URL` לקישור הורדה ציבורי).
 
 ## Env (Production)
 
