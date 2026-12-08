@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { ChevronDown } from 'lucide-react'
 import { usePhrase } from '@/components/i18n/locale-provider'
@@ -9,6 +9,12 @@ import { SearchField } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import type { AriHomeModel, AriHomeStore } from '@/modules/ops/ari-home'
 import { isNoPriceYet } from '@/modules/recommendations/estimate'
+
+const SHOW_QUIET_KEY = 'milo.ari.showQuietStores'
+
+function storeOpenCount(store: AriHomeStore): number {
+  return store.categories.reduce((sum, category) => sum + category.rows.length, 0)
+}
 export type AriHomeStats = {
   open: number
   closedToday: number
@@ -30,10 +36,7 @@ function StoreFolder({
   storeCost: Record<string, string>
 }) {
   const p = usePhrase()
-  const openHere = store.categories.reduce(
-    (sum, category) => sum + category.rows.length,
-    0,
-  )
+  const openHere = storeOpenCount(store)
   const range = storeCost[store.id]
   const recorded = range && !isNoPriceYet(range) ? range : null
 
@@ -199,12 +202,43 @@ export function AriHomeBoard({
   // Start collapsed so the store grid stays scannable; expand one in place.
   const [openStore, setOpenStore] = useState<string | null>(null)
   const [storeQuery, setStoreQuery] = useState('')
+  const [showQuiet, setShowQuiet] = useState(false)
+  const [quietPrefReady, setQuietPrefReady] = useState(false)
+
+  useEffect(() => {
+    try {
+      setShowQuiet(window.localStorage.getItem(SHOW_QUIET_KEY) === '1')
+    } catch {
+      /* ignore */
+    }
+    setQuietPrefReady(true)
+  }, [])
+
+  function toggleShowQuiet() {
+    setShowQuiet((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem(SHOW_QUIET_KEY, next ? '1' : '0')
+      } catch {
+        /* ignore */
+      }
+      return next
+    })
+  }
+
   const storeQ = storeQuery.trim().toLowerCase()
-  const visibleStores = storeQ
+  const quietCount = model.stores.filter((store) => storeOpenCount(store) === 0)
+    .length
+  const filteredByQuery = storeQ
     ? model.stores.filter((store) =>
         `${store.name} ${store.code ?? ''}`.toLowerCase().includes(storeQ),
       )
     : model.stores
+  // Searching always reveals quiet stores so network scan still works.
+  const visibleStores =
+    showQuiet || storeQ
+      ? filteredByQuery
+      : filteredByQuery.filter((store) => storeOpenCount(store) > 0)
   const metrics: {
     href: string
     label: string
@@ -283,9 +317,7 @@ export function AriHomeBoard({
                 <span aria-hidden className="clay-rule" />
               </div>
               <span className="t-meta t-num text-ink-3">
-                {storeQuery.trim()
-                  ? `${visibleStores.length}/${model.stores.length}`
-                  : model.stores.length}
+                {`${visibleStores.length}/${model.stores.length}`}
               </span>
             </div>
             <SearchField
@@ -294,6 +326,27 @@ export function AriHomeBoard({
               placeholder={p('שם או קוד סניף')}
               className="w-full max-w-md"
             />
+            {quietPrefReady && quietCount > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="t-meta text-ink-3">
+                  {showQuiet || storeQ
+                    ? p('{count} סניפים שקטים מוצגים', { count: quietCount })
+                    : p('{count} סניפים שקטים מוסתרים', { count: quietCount })}
+                </p>
+                {!storeQ ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={toggleShowQuiet}
+                  >
+                    {showQuiet
+                      ? p('הסתר סניפים שקטים')
+                      : p('הצג סניפים שקטים')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
           </header>
           {visibleStores.length > 0 ? (
             <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-4">
@@ -311,9 +364,24 @@ export function AriHomeBoard({
               ))}
             </div>
           ) : (
-            <p className="t-body rounded-[var(--radius-md)] bg-surface px-4 py-4 text-ink-2">
-              {p('לא נמצאו חנויות')}
-            </p>
+            <div className="rounded-[var(--radius-md)] bg-surface px-4 py-4">
+              <p className="t-body text-ink-2">
+                {storeQ
+                  ? p('לא נמצאו חנויות')
+                  : p('אין סניפים עם תקלות פתוחות')}
+              </p>
+              {!storeQ && quietCount > 0 ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="mt-3"
+                  onClick={toggleShowQuiet}
+                >
+                  {p('הצג סניפים שקטים')}
+                </Button>
+              ) : null}
+            </div>
           )}
         </section>
       ) : (

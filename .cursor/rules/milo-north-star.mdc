@@ -1,0 +1,36 @@
+---
+description: MILO strategic north star — enterprise ARPU, outcomes not features, shared product, AI that acts; reject cheap/custom/ticket-only paths
+alwaysApply: true
+---
+
+# MILO — Strategic North Star
+
+Canonical source: `docs/NORTH_STAR.md`. Product scope: `docs/DIFFERENTIATION.md`.
+
+## Business target
+
+- **50** enterprise networks @ ~**20,000 ₪**/mo — not hundreds of cheap SMBs @ ~5,000 ₪.
+- Recurring revenue goal: **1M ₪**/mo · gross margin **≥80%** · customer value **≥3×** price.
+- Zero per-customer code forks; falling onboarding cost/time; rising share of automated actions.
+
+## Guiding principles
+
+- Sell **business outcomes**, not feature lists.
+- Depth with large networks over volume of small ones.
+- One embeddable product across networks.
+- AI must **do work**, not only inform.
+- Every collected signal becomes an accumulating operational asset.
+- Prefer automation over headcount growth.
+- Significant builds must strengthen customer value, margin, or moat.
+
+## Forbidden shapes
+
+- Generic ticketing · custom-dev shop · manual service desk / staffing firm
+- Feature pile without strategic differentiation
+- Low-ARPU product that needs hundreds of logos to profit
+- Single-tenant dependency · dashboards without decisions/actions
+- Building something **only** because one customer asked — must serve shared product + long-term strategy
+
+## Decision gate
+
+Before shipping: Does this raise ARPU/retention for enterprise networks, cut delivery cost, automate work, or compound Twin/network intelligence? If it only adds CRUD, custom code, or manual ops — reject unless the user explicitly overrides.

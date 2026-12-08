@@ -314,11 +314,7 @@ export default async function ProfessionalsPage() {
                 placeholder={p('שם ספק / בעל מקצוע')}
                 required
               />
-              <Input
-                name="category"
-                placeholder={p('סוג תקלה')}
-                defaultValue="hvac"
-              />
+              <Input name="category" placeholder={p('סוג תקלה')} />
               <Input name="region" placeholder={p('אזור')} />
               <Input name="price" type="number" placeholder={p('מחיר')} />
               <Input

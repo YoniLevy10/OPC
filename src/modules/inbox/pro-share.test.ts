@@ -108,4 +108,45 @@ describe('pro share pack', () => {
       'סיכום מוחזק',
     )
   })
+
+  it('still delivers after session expires_at lapsed (prod bug)', async () => {
+    const waId = '972505250105'
+    await holdProSharePack({
+      waId,
+      countryId: MEM_COUNTRY_ID,
+      pack: {
+        ticketId: 'ticket-pro-share-expired',
+        summary: 'תקלה OC-999\nסניף: בדיקה\nתיאור: דלת שבורה',
+        media: [
+          {
+            kind: 'image',
+            url: 'https://example.com/door.jpg',
+            caption: 'מדיה',
+          },
+        ],
+        heldAt: new Date().toISOString(),
+      },
+    })
+
+    // Simulate a stale expires_at left from an old intake session (Nov→Dec).
+    memUpsertSession({
+      ...memGetSession(waId)!,
+      expires_at: new Date(Date.now() - 60_000).toISOString(),
+    })
+    expect(parsePendingShare(memGetSession(waId)?.draft_payload)?.ticketId).toBe(
+      'ticket-pro-share-expired',
+    )
+
+    const result = await processInboundMessage(
+      msg({ waId, text: 'אשר קבלה' }),
+      dry,
+    )
+    expect(result.ok).toBe(true)
+    expect(result.reply).toContain('דלת שבורה')
+    expect(parsePendingShare(memGetSession(waId)?.draft_payload)).toBeNull()
+    const outbound = memListInboxMessages(waId).filter(
+      (m) => m.direction === 'outbound',
+    )
+    expect(outbound.some((m) => m.body?.includes('דלת שבורה'))).toBe(true)
+  })
 })

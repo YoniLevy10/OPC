@@ -52,10 +52,13 @@ export function PhoneFold({
   title,
   summary,
   children,
+  /** When true, fold on desktop too (default starts closed). Use for secondary record panels. */
+  alwaysCollapsible = false,
 }: {
   title: string
   summary?: string
   children: React.ReactNode
+  alwaysCollapsible?: boolean
 }) {
   const id = useId()
   const ctx = useContext(FoldCtx)
@@ -65,6 +68,41 @@ export function PhoneFold({
   function toggle() {
     if (ctx) ctx.setOpenId(open ? null : id)
     else setLocalOpen((value) => !value)
+  }
+
+  if (alwaysCollapsible) {
+    return (
+      <section className="min-w-0 overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface">
+        <button
+          type="button"
+          className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-start"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={toggle}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="t-body-strong block truncate text-ink">{title}</span>
+            {summary && !open ? (
+              <span className="t-meta mt-0.5 block truncate text-ink-2">
+                {summary}
+              </span>
+            ) : null}
+          </span>
+          <ChevronDown
+            className={cn(
+              'h-5 w-5 shrink-0 text-ink-3 transition-transform',
+              open && 'rotate-180',
+            )}
+            aria-hidden
+          />
+        </button>
+        {open ? (
+          <div id={id} className="flex min-w-0 flex-col gap-3 px-3 pb-3">
+            {children}
+          </div>
+        ) : null}
+      </section>
+    )
   }
 
   return (

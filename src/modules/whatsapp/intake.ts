@@ -67,8 +67,18 @@ import {
 } from './templates'
 import {
   deliverPendingProShare,
+  draftHasPendingShare,
   parsePendingShare,
 } from '@/modules/inbox/pro-share'
+
+/** Held outbound that must survive session expiry until the recipient taps. */
+function draftHasHeldOutbound(
+  draft: Record<string, unknown> | null | undefined,
+): boolean {
+  if (draftHasPendingShare(draft)) return true
+  const notice = draft?.pending_notice
+  return typeof notice === 'string' && notice.trim().length > 0
+}
 import type { ReporterTicket } from './intent'
 import {
   confirmStoreFix,
@@ -811,6 +821,10 @@ async function getOrCreateSession(
       if (!expired && existing.state === 'done' && existing.active_ticket_id) {
         return sessionFromMem(waId, country, existing)
       }
+      // Never wipe a held pro-share / follow-up pack — expiry must not drop delivery.
+      if (draftHasHeldOutbound(existing.draft_payload)) {
+        return sessionFromMem(waId, country, existing)
+      }
     }
     const session = memUpsertSession({
       wa_id: waId,
@@ -839,6 +853,11 @@ async function getOrCreateSession(
       return row
     }
     if (!expired && row.state === 'done' && row.active_ticket_id) {
+      return row
+    }
+    // Preserve pending_share / pending_notice even when expires_at lapsed
+    // (production bug: hold without TTL → אשר קבלה wiped the pack).
+    if (draftHasHeldOutbound(row.draft_payload)) {
       return row
     }
     const resetPatch: Record<string, unknown> = {

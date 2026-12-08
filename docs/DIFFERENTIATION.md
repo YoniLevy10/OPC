@@ -1,6 +1,7 @@
 # בידול MILO — מקור אמת להחלטות
 
 **סטטוס:** קנוני · חל על כל החלטת מוצר, עיצוב, ארכיטקטורה ופיתוח  
+**צפון אסטרטגי / מודל עסקי:** [`NORTH_STAR.md`](NORTH_STAR.md)  
 **Optical Center** = דייר ראשון / פיילוט; לא הגדרת המוצר.
 
 ---
@@ -113,5 +114,6 @@
 
 ## קישורים
 
+- צפון אסטרטגי: [`NORTH_STAR.md`](NORTH_STAR.md)
 - Roadmap ליבה: [`CORE_FEATURES_ROADMAP.md`](CORE_FEATURES_ROADMAP.md)
 - החלטות פיילוט: [`PRODUCT_DECISIONS.md`](PRODUCT_DECISIONS.md)

@@ -19,8 +19,8 @@ import { ticketDecision } from '@/modules/decisions/queue'
 import { ticketIsUrgent } from '@/modules/tickets/urgent'
 import type { QueueTicket } from '@/modules/tickets/queue'
 import { useVisitSelection } from './visit-selection-context'
-import { TicketQueueNoteButton } from './ticket-queue-note-button'
-import { TicketDeleteButton } from './ticket-delete-button'
+import { TicketQueueMore } from './ticket-queue-more'
+import { TicketShareWaButton } from './[id]/ticket-share-wa'
 
 function displayNum(t: QueueTicket): string {
   if (t.display_number?.trim()) return t.display_number
@@ -175,24 +175,26 @@ export function TicketQueueItem({
           </p>
         </Link>
 
-        <div className="flex shrink-0 flex-col items-stretch gap-2 self-center">
-          <TicketQueueNoteButton ticketId={ticket.id} ticketTitle={title} />
+        <div className="flex shrink-0 items-center gap-1.5 self-center">
           {needsApproval ? (
             <Button asChild variant="primary" size="sm">
               <Link href={href}>{actionLabel}</Link>
             </Button>
-          ) : (
+          ) : engaged ? (
             <Button asChild variant="secondary" size="sm">
-              <Link href={href}>{engaged ? p('פרטים') : p('לטפל')}</Link>
+              <Link href={href}>{p('פרטים')}</Link>
             </Button>
+          ) : (
+            <TicketShareWaButton
+              ticketId={ticket.id}
+              variant="secondary"
+              className="h-8 gap-1.5 px-2.5 max-md:h-auto max-md:min-h-[var(--tap)]"
+            />
           )}
-          <TicketDeleteButton
+          <TicketQueueMore
             ticketId={ticket.id}
+            ticketTitle={title}
             label={displayNum(ticket)}
-            variant="ghost"
-            redirectTo={null}
-            iconOnly
-            className="text-[var(--signal-critical)]"
           />
         </div>
       </div>

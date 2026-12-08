@@ -40,6 +40,20 @@ export type PendingSharePack = {
 
 const PENDING_SHARE_KEY = 'pending_share'
 
+/** Keep the held pack long enough for the pro to tap «אשר קבלה» (Meta window is 24h). */
+const PRO_SHARE_HOLD_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+export function proShareHoldExpiresAt(fromMs = Date.now()): string {
+  return new Date(fromMs + PRO_SHARE_HOLD_TTL_MS).toISOString()
+}
+
+/** True when draft still holds a pack waiting for «אשר קבלה». */
+export function draftHasPendingShare(
+  draft: Record<string, unknown> | null | undefined,
+): boolean {
+  return parsePendingShare(draft) !== null
+}
+
 export function parsePendingShare(
   draft: Record<string, unknown> | null | undefined,
 ): PendingSharePack | null {
@@ -151,6 +165,7 @@ export async function holdProSharePack(input: {
 }): Promise<void> {
   const waId = normalizePhoneDigits(input.waId) || input.waId
   const pauseUntil = humanPauseUntilIso()
+  const holdExpiresAt = proShareHoldExpiresAt()
   const existing = memListSessions().find((s) => phonesMatch(s.wa_id, waId))
   const base = existing ? memGetSession(existing.wa_id) : null
   const draft = mergePendingShare(base?.draft_payload ?? null, input.pack)
@@ -173,6 +188,8 @@ export async function holdProSharePack(input: {
     linked_ticket_id: input.pack.ticketId,
     draft_payload: draft,
     last_inbound: base?.last_inbound ?? null,
+    // Must outlive the Meta 24h window — otherwise getOrCreateSession wipes pending_share.
+    expires_at: holdExpiresAt,
   })
 
   if (!(await supabaseReady())) return
@@ -199,6 +216,7 @@ export async function holdProSharePack(input: {
     store_code: input.storeCode ?? null,
     customer_name: input.displayName ?? null,
     state: 'done',
+    expires_at: holdExpiresAt,
     updated_at: new Date().toISOString(),
   }
 

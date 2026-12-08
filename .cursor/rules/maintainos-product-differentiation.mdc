@@ -1,13 +1,13 @@
 ---
-description: MaintainOS product differentiation — operational OS for multi-branch retail; reject generic ticket-CRUD and building-management bleed
+description: MILO product differentiation — operational OS for multi-branch retail; reject generic ticket-CRUD and building-management bleed
 alwaysApply: true
 ---
 
-# MaintainOS — product differentiation
+# MILO — product differentiation
 
-Canonical source: `docs/DIFFERENTIATION.md`. These principles govern every product, design, architecture, and engineering decision.
+Canonical source: `docs/DIFFERENTIATION.md`. Strategy / ARPU: `docs/NORTH_STAR.md`. These principles govern every product, design, architecture, and engineering decision.
 
-## What MaintainOS is
+## What MILO is
 
 An **operational OS for multi-branch retail networks**. The goal is for network leadership to understand **why** faults happen, their **true cost**, and **what prevents** the next one — via a shared core and a per-store operational Digital Twin.
 

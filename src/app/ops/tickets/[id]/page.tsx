@@ -395,165 +395,40 @@ export default async function TicketDetailPage({
           </div>
         ) : null}
 
-        <Panel elevated className="max-md:p-3">
-          <div className="mb-2 flex flex-wrap justify-end gap-1">
-            {ticket.display_number || ticket.number != null ? (
-              <CopyActionButton
-                value={
-                  ticket.display_number?.trim() ||
-                  (ticket.number != null ? `OC-${ticket.number}` : '')
-                }
-                successMessage={TM.ticketNumberCopied}
-                label={p('העתק מספר')}
-                mode="label"
-                size="sm"
-              />
-            ) : null}
-            <TicketShareWaButton ticketId={ticket.id} />
-            <TicketEditCardButton
-              ticketId={ticket.id}
-              description={ticket.description || ticket.title || ''}
-              priority={priority}
-              category={normalizeTicketCategory(ticket.category)}
+        <div className="flex flex-wrap justify-end gap-1 px-1">
+          {ticket.display_number || ticket.number != null ? (
+            <CopyActionButton
+              value={
+                ticket.display_number?.trim() ||
+                (ticket.number != null ? `OC-${ticket.number}` : '')
+              }
+              successMessage={TM.ticketNumberCopied}
+              label={p('העתק מספר')}
+              mode="label"
+              size="sm"
             />
-          </div>
-          <dl className="grid grid-cols-2 gap-2 md:block md:divide-y md:divide-border max-md:[&>*:last-child:nth-child(odd)]:col-span-2">
-            <KeyValue phoneTile label={p('תאריך פתיחה')}>
-              <span className="font-semibold text-ink">
-                {plainCalendarDate(ticket.created_at, locale)}
-              </span>
-              <span className="mt-0.5 block t-meta text-ink-3">
-                {plainAgoHe(ticket.created_at, new Date(), locale)}
-              </span>
-            </KeyValue>
-            <KeyValue phoneTile label={p('סטטוס נוכחי')}>
-              <StatusLabel status={ticket.status as TicketStatus} />
-            </KeyValue>
-            {plainWorkDoneAt(ticket, locale) ? (
-              <KeyValue phoneTile label={p('תאריך ביצוע')}>
-                <span className="font-semibold text-ink">
-                  {plainWorkDoneAt(ticket, locale)}
-                </span>
-              </KeyValue>
-            ) : null}
-            <KeyValue phoneTile label={tx('ticket.urgency')}>
-              {tx(`priority.${priority}`)}
-            </KeyValue>
-            <KeyValue phoneTile label={p('השלב')}>
-              {stepLabel}
-            </KeyValue>
-            <KeyValue phoneTile label={tx('ticket.category')}>
-              {categoryLabel}
-            </KeyValue>
-            <KeyValue phoneTile label={p('ביקורים')}>
-              {call.visits}
-            </KeyValue>
-            <KeyValue phoneTile label={p('בעל מקצוע')}>
-              {call.professional ?? p('אחרי השיחה')}
-            </KeyValue>
-            <KeyValue phoneTile label={p('טלפון')}>
-              {call.phone ? (
-                <span className="inline-flex flex-wrap items-center gap-1.5">
-                  <span className="t-num" dir="ltr">
-                    {call.phone}
-                  </span>
-                  <CopyActionButton
-                    value={call.phone}
-                    successMessage={TM.phoneCopied}
-                    mode="icon"
-                    ariaLabel={p('העתק טלפון')}
-                    size="sm"
-                  />
-                </span>
-              ) : (
-                '—'
-              )}
-            </KeyValue>
-            <KeyValue phoneTile label={p('מחיר שאושר')}>
-              {call.approvedPrice != null ? formatIls(call.approvedPrice) : '—'}
-            </KeyValue>
-            <KeyValue phoneTile label={p('אופן סגירה')}>
-              {call.closeMethod}
-            </KeyValue>
-            <KeyValue phoneTile label={p('אישור חנות')}>
-              {call.storeApproved ? p('אושר') : p('ממתין')}
-            </KeyValue>
-            {call.decisions.length > 0 ? (
-              <KeyValue phoneTile label={p('החלטות')}>
-                {call.decisions.join(' · ')}
-              </KeyValue>
-            ) : null}
-            {etaLabel ? (
-              <KeyValue phoneTile label={tx('ticket.eta')}>{etaLabel}</KeyValue>
-            ) : null}
-            {holdLabel && (holdActive || ticket.status === 'resolved') ? (
-              <KeyValue phoneTile label={tx('ticket.qualityHold')}>{holdLabel}</KeyValue>
-            ) : null}
-          </dl>
-        </Panel>
+          ) : null}
+          <TicketShareWaButton ticketId={ticket.id} />
+          <TicketEditCardButton
+            ticketId={ticket.id}
+            description={ticket.description || ticket.title || ''}
+            priority={priority}
+            category={normalizeTicketCategory(ticket.category)}
+          />
+        </div>
 
         {treatmentSummary ? (
           <p className="t-body px-1 text-ink-2">{treatmentSummary}</p>
         ) : null}
 
-        <TicketFoldStack>
-          <TicketFold title={tx('ticket.trueCost')} summary={costSummary}>
-            <TicketTrueCostPanel
-              ticketSpends={ticketSpends}
-              assetSpends={assetSpends}
-              locale={locale}
-              estimate={{ text: estimateText, basis: faultEstimate.basis }}
-            />
-          </TicketFold>
-
-          <TicketFold title={p('מה קרה עד עכשיו')} summary={latestSummary}>
-            <Panel elevated flush className="overflow-hidden">
-              {hits.length > 0 ? (
-                <div className="border-b border-border px-5 py-3">
-                  <p className="t-body-strong text-ink">
-                    <Tx text="אירועים דומים" />
-                  </p>
-                  <p className="t-meta mt-1 text-ink-2">{recurrenceBasis(hits)}</p>
-                  <ul className="mt-2 flex flex-wrap gap-2">
-                    {hits.slice(0, 6).map((hit) => (
-                      <li key={hit.ticket.id}>
-                        <Link
-                          href={`/ops/tickets/${hit.ticket.id}`}
-                          className="t-meta inline-flex min-h-8 items-center rounded-[var(--radius-sm)] border border-border bg-canvas px-2.5 text-ink transition-colors hover:border-[var(--tenant)] hover:text-[var(--tenant)]"
-                        >
-                          {recurrenceTicketLabel(hit.ticket)}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                  {prevention ? <p className="t-body mt-2 text-ink">{prevention}</p> : null}
-                </div>
-              ) : null}
-              <div className="border-b border-border px-5 py-3">
-                <p className="t-section text-ink">
-                  <Tx text="מה קרה עד עכשיו" />
-                </p>
-                {storyLines.length > 0 ? (
-                  <p className="t-caption mt-1 text-ink-3">
-                    {storyLines.join(' · ')}
-                  </p>
-                ) : null}
-              </div>
-              <Timeline items={activity} />
-            </Panel>
-          </TicketFold>
-
-          {attachments.length > 0 ? (
-            <TicketFold title={p('תיעוד')} summary={p(`${attachments.length} קבצים`)}>
-              <Panel elevated>
-                <p className="t-section mb-3 text-ink">
-                  <Tx text="תיעוד" />
-                </p>
-                <EvidenceGrid attachments={attachments} />
-              </Panel>
-            </TicketFold>
-          ) : null}
-        </TicketFoldStack>
+        {attachments.length > 0 ? (
+          <Panel elevated>
+            <p className="t-section mb-3 text-ink">
+              <Tx text="תיעוד" />
+            </p>
+            <EvidenceGrid attachments={attachments} />
+          </Panel>
+        ) : null}
 
         <div id="ticket-actions" className="grid gap-3">
           <EngagementPanel
@@ -597,6 +472,154 @@ export default async function TicketDetailPage({
             />
           ) : null}
         </div>
+
+        <TicketFoldStack>
+          <TicketFold
+            alwaysCollapsible
+            title={p('פרטי כרטיס')}
+            summary={[categoryLabel, stepLabel].filter(Boolean).join(' · ')}
+          >
+            <Panel elevated className="max-md:p-3">
+              <dl className="grid grid-cols-2 gap-2 md:block md:divide-y md:divide-border max-md:[&>*:last-child:nth-child(odd)]:col-span-2">
+                <KeyValue phoneTile label={p('תאריך פתיחה')}>
+                  <span className="font-semibold text-ink">
+                    {plainCalendarDate(ticket.created_at, locale)}
+                  </span>
+                  <span className="mt-0.5 block t-meta text-ink-3">
+                    {plainAgoHe(ticket.created_at, new Date(), locale)}
+                  </span>
+                </KeyValue>
+                <KeyValue phoneTile label={p('סטטוס נוכחי')}>
+                  <StatusLabel status={ticket.status as TicketStatus} />
+                </KeyValue>
+                {plainWorkDoneAt(ticket, locale) ? (
+                  <KeyValue phoneTile label={p('תאריך ביצוע')}>
+                    <span className="font-semibold text-ink">
+                      {plainWorkDoneAt(ticket, locale)}
+                    </span>
+                  </KeyValue>
+                ) : null}
+                <KeyValue phoneTile label={tx('ticket.urgency')}>
+                  {tx(`priority.${priority}`)}
+                </KeyValue>
+                <KeyValue phoneTile label={p('השלב')}>
+                  {stepLabel}
+                </KeyValue>
+                <KeyValue phoneTile label={tx('ticket.category')}>
+                  {categoryLabel}
+                </KeyValue>
+                <KeyValue phoneTile label={p('ביקורים')}>
+                  {call.visits}
+                </KeyValue>
+                <KeyValue phoneTile label={p('בעל מקצוע')}>
+                  {call.professional ?? p('אחרי השיחה')}
+                </KeyValue>
+                <KeyValue phoneTile label={p('טלפון')}>
+                  {call.phone ? (
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <span className="t-num" dir="ltr">
+                        {call.phone}
+                      </span>
+                      <CopyActionButton
+                        value={call.phone}
+                        successMessage={TM.phoneCopied}
+                        mode="icon"
+                        ariaLabel={p('העתק טלפון')}
+                        size="sm"
+                      />
+                    </span>
+                  ) : (
+                    '—'
+                  )}
+                </KeyValue>
+                <KeyValue phoneTile label={p('מחיר שאושר')}>
+                  {call.approvedPrice != null
+                    ? formatIls(call.approvedPrice)
+                    : '—'}
+                </KeyValue>
+                <KeyValue phoneTile label={p('אופן סגירה')}>
+                  {call.closeMethod}
+                </KeyValue>
+                <KeyValue phoneTile label={p('אישור חנות')}>
+                  {call.storeApproved ? p('אושר') : p('ממתין')}
+                </KeyValue>
+                {call.decisions.length > 0 ? (
+                  <KeyValue phoneTile label={p('החלטות')}>
+                    {call.decisions.join(' · ')}
+                  </KeyValue>
+                ) : null}
+                {etaLabel ? (
+                  <KeyValue phoneTile label={tx('ticket.eta')}>
+                    {etaLabel}
+                  </KeyValue>
+                ) : null}
+                {holdLabel && (holdActive || ticket.status === 'resolved') ? (
+                  <KeyValue phoneTile label={tx('ticket.qualityHold')}>
+                    {holdLabel}
+                  </KeyValue>
+                ) : null}
+              </dl>
+            </Panel>
+          </TicketFold>
+
+          <TicketFold
+            alwaysCollapsible
+            title={tx('ticket.trueCost')}
+            summary={costSummary}
+          >
+            <TicketTrueCostPanel
+              ticketSpends={ticketSpends}
+              assetSpends={assetSpends}
+              locale={locale}
+              estimate={{ text: estimateText, basis: faultEstimate.basis }}
+            />
+          </TicketFold>
+
+          <TicketFold
+            alwaysCollapsible
+            title={p('מה קרה עד עכשיו')}
+            summary={latestSummary}
+          >
+            <Panel elevated flush className="overflow-hidden">
+              {hits.length > 0 ? (
+                <div className="border-b border-border px-5 py-3">
+                  <p className="t-body-strong text-ink">
+                    <Tx text="אירועים דומים" />
+                  </p>
+                  <p className="t-meta mt-1 text-ink-2">
+                    {recurrenceBasis(hits)}
+                  </p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {hits.slice(0, 6).map((hit) => (
+                      <li key={hit.ticket.id}>
+                        <Link
+                          href={`/ops/tickets/${hit.ticket.id}`}
+                          className="t-meta inline-flex min-h-8 items-center rounded-[var(--radius-sm)] border border-border bg-canvas px-2.5 text-ink transition-colors hover:border-[var(--tenant)] hover:text-[var(--tenant)]"
+                        >
+                          {recurrenceTicketLabel(hit.ticket)}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  {prevention ? (
+                    <p className="t-body mt-2 text-ink">{prevention}</p>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="border-b border-border px-5 py-3">
+                <p className="t-section text-ink">
+                  <Tx text="מה קרה עד עכשיו" />
+                </p>
+                {storyLines.length > 0 ? (
+                  <p className="t-caption mt-1 text-ink-3">
+                    {storyLines.join(' · ')}
+                  </p>
+                ) : null}
+              </div>
+              <Timeline items={activity} />
+            </Panel>
+          </TicketFold>
+        </TicketFoldStack>
 
         <div className="flex justify-end px-1 pb-2">
           <TicketDeleteButton
