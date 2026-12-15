@@ -1,4 +1,18 @@
-# OPC
+# OPC · Retail operations
+
+![Store manager → Operations desk → Supplier](docs/portfolio-flow.svg)
+
+A store manager reports a broken air conditioner over WhatsApp. The operations team reviews the urgency, approves a supplier and follows the repair through to completion.
+
+**Next.js · TypeScript · Supabase**
+
+Try the local simulator described below with sample store data.
+
+[More work by Yoni Levy](https://github.com/YoniLevy10/levy_tech_site#readme) · [Contact](https://www.linkedin.com/in/yoni-levy-6082a9358/)
+
+---
+
+## Project notes · עברית
 
 **Operations for multi-location retail**
 
